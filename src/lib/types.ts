@@ -1,5 +1,7 @@
 // サーバー・クライアント共有の型と定数（サーバー専用の import は置かないこと）
 
+import type { ModeId, TierCode } from '@/data/rankings'
+
 export const REGIONS = ['NA', 'AS', 'EU'] as const
 export type Region = (typeof REGIONS)[number]
 
@@ -43,7 +45,29 @@ export type EvidenceFile = {
   createdAt: string
 }
 
+export type AppKind = 'tier' | 'promotion'
+export type PromotionMethod = 'server' | 'video'
+export type PromotionOutcome = 'promote' | 'keep' | 'demote'
+export type TierMap = Partial<Record<ModeId, TierCode>>
+
+export type TierChange = { mode: ModeId; from: TierCode | null; to: TierCode }
+
+export type AppResult = {
+  outcome: PromotionOutcome | 'register'
+  reason?: string
+  changes: TierChange[]
+}
+
 export type Application = {
+  /** tier = 新規ティア申請 / promotion = 昇格試験 */
+  kind: AppKind
+  /** tier: 申請したカテゴリー（複数可） / promotion: 対象カテゴリー（1つ） */
+  modes: ModeId[]
+  /** 昇格試験のみ: jpfdpvp で審査員と戦う / プレイ動画 */
+  method: PromotionMethod | null
+  /** 申請時点の登録済みティア（運営向けの表示用） */
+  tiersAtSubmit: TierMap
+  result?: AppResult
   /** PvPプレイ動画（任意）。審査員が確認し、暫定ティアの判断に使う */
   evidence: EvidenceFile[]
   links: string[]
@@ -64,6 +88,18 @@ export type Application = {
 }
 
 export type MyApplication = Application & { canAppeal: boolean }
+
+/** /api/applications/mine の応答 */
+export type MyApplications = {
+  profile: { mcid: string; region: Region } | null
+  /** 自分のMCIDで登録済みのティア */
+  registered: TierMap
+  active: MyApplication | null
+  history: Application[]
+}
+
+/** 運営向け: 申請 + 現在のティア */
+export type AdminApplication = Application & { currentTiers: TierMap }
 
 export type Notice = {
   id: string
