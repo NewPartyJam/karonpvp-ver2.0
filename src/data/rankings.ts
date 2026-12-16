@@ -67,7 +67,7 @@ export type ModeResult = {
 
 export type Player = {
   name: string
-  region: 'JP'
+  region: 'JP' | 'NA' | 'AS' | 'EU'
   /** 総合ティア（手動指定） */
   overall: TierCode
   /** 各モードのティアから計算したポイント */
@@ -113,16 +113,35 @@ export function winRate(r: ModeResult): number | null {
 /** 勝敗データがまだ無いので 0 で埋めるヘルパー */
 const t = (tier: TierCode): ModeResult => ({ tier, wins: 0, losses: 0 })
 
-type PlayerInput = Omit<Player, 'points' | 'matches'>
+export type PlayerInput = Omit<Player, 'points' | 'matches'> & {
+  /** true の間は、総合ティアを各モードの最高ティアから自動で決める（サイトから登録した選手の既定） */
+  overallAuto?: boolean
+}
 
-const PLAYER_INPUTS: PlayerInput[] = [
+/** サイトから編集された選手データ（Netlify Blobs に保存）。hidden=true はランキングから非表示 */
+export type PlayerRecord = PlayerInput & { hidden?: boolean }
+
+export const MODE_IDS = MODES.map((m) => m.id) as [ModeId, ...ModeId[]]
+
+/** 名前の照合用（大文字小文字・空白を無視） */
+export const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '')
+
+/** 各モードの最高ティア。ティアが1つも無ければ LT5 */
+export function bestTier(tiers: PlayerInput['tiers']): TierCode {
+  const codes = Object.values(tiers)
+    .filter((r): r is ModeResult => r !== undefined)
+    .map((r) => TIER_CODES.indexOf(r.tier))
+  return codes.length ? TIER_CODES[Math.min(...codes)] : 'LT5'
+}
+
+export const PLAYER_INPUTS: PlayerInput[] = [
   {
     name: 'SwettyMC',
     region: 'JP',
     overall: 'HT1',
     tiers: {
       sword: t('HT1'),
-      netherite: t('LT1'),
+      netherite: t('HT2'),
       pot: t('LT2'),
       crystal: t('HT3'),
       ticket: t('HT1'),
@@ -150,7 +169,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
       sword: t('LT1'),
       mace: t('LT2'),
       netherite: t('HT1'),
-      pot: t('LT1'),
+      pot: t('HT2'),
       crystal: t('LT2'),
     },
     ffa: { kills: 1006, level: 10 }, // HT1
@@ -172,7 +191,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'HT1',
     tiers: {
-      sword: t('LT1'),
+      sword: t('HT1'),
       mace: t('HT1'),
       netherite: t('LT1'),
       pot: t('HT1'),
@@ -197,9 +216,9 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'LT2',
     tiers: {
-      sword: t('HT2'),
+      sword: t('LT1'),
       netherite: t('LT2'),
-      pot: t('LT2'),
+      pot: t('HT3'),
       crystal: t('HT3'),
 　　　　ticket: t('HT4'),
     },
@@ -273,7 +292,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     overall: 'LT4',
     tiers: {
       sword: t('LT4'),
-      netherite: t('LT4'),
+      netherite: t('HT5'),
       pot: t('LT4'),
       crystal: t('LT4'),
       ticket: t('HT1'),
@@ -286,7 +305,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     overall: 'LT1',
     tiers: {
       sword: t('LT1'),
-      netherite: t('LT1'),
+      netherite: t('HT2'),
       pot: t('HT2'),
     },
     ffa: { kills: 22, level: 5 }, // LT3
@@ -324,7 +343,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     tiers: {
       sword: t('HT1'),
       netherite: t('HT2'),
-      pot: t('LT2'),
+      pot: t('HT2'),
     },
     ffa: { kills: 0, level: 5 }, // LT3
   },
@@ -333,9 +352,9 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'HT3',
     tiers: {
-      sword: t('HT3'),
+      sword: t('LT2'),
       netherite: t('HT3'),
-      pot: t('LT3'),
+      pot: t('HT3'),
     },
     ffa: { kills: 0, level: 5 }, // LT3
   },
@@ -344,9 +363,9 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'HT3',
     tiers: {
-      sword: t('LT3'),
+      sword: t('LT2'),
       netherite: t('HT3'),
-      pot: t('HT3'),
+      pot: t('LT3'),
     },
     ffa: { kills: 0, level: 5 }, // LT3
   },
@@ -401,8 +420,8 @@ const PLAYER_INPUTS: PlayerInput[] = [
   },
 ]
 
-function buildPlayers(): Player[] {
-  return PLAYER_INPUTS.map((p) => {
+export function buildPlayers(inputs: readonly PlayerInput[]): Player[] {
+  return inputs.map((p) => {
     const results = Object.values(p.tiers).filter(
       (r): r is ModeResult => r !== undefined,
     )
@@ -419,7 +438,29 @@ function buildPlayers(): Player[] {
   )
 }
 
-const PLAYERS: readonly Player[] = buildPlayers()
+/** コードに書かれた選手 + サイトで編集された選手を合わせた一覧 */
+export function mergeInputs(records: readonly PlayerRecord[]): PlayerInput[] {
+  const map = new Map<string, PlayerInput>()
+  for (const p of PLAYER_INPUTS) map.set(norm(p.name), p)
+  for (const r of records) {
+    const key = norm(r.name)
+    if (r.hidden) {
+      map.delete(key)
+    } else {
+      const rest: PlayerRecord = { ...r }
+      delete rest.hidden
+      map.set(key, rest)
+    }
+  }
+  return [...map.values()]
+}
+
+let PLAYERS: readonly Player[] = buildPlayers(PLAYER_INPUTS)
+
+/** サイトで編集された選手データを反映する（ブラウザで /api/players の結果を受け取ったときに呼ぶ） */
+export function setPlayerRecords(records: readonly PlayerRecord[]): void {
+  PLAYERS = buildPlayers(mergeInputs(records))
+}
 
 export function getRankings(): readonly Player[] {
   return PLAYERS
