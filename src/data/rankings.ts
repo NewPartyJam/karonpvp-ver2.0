@@ -122,7 +122,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     overall: 'HT1',
     tiers: {
       sword: t('HT1'),
-      netherite: t('HT2'),
+      netherite: t('LT1'),
       pot: t('LT2'),
       crystal: t('HT3'),
       ticket: t('HT1'),
@@ -150,7 +150,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
       sword: t('LT1'),
       mace: t('LT2'),
       netherite: t('HT1'),
-      pot: t('HT2'),
+      pot: t('LT1'),
       crystal: t('LT2'),
     },
     ffa: { kills: 1006, level: 10 }, // HT1
@@ -172,7 +172,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'HT1',
     tiers: {
-      sword: t('HT1'),
+      sword: t('LT1'),
       mace: t('HT1'),
       netherite: t('LT1'),
       pot: t('HT1'),
@@ -197,9 +197,9 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'LT2',
     tiers: {
-      sword: t('LT1'),
+      sword: t('HT2'),
       netherite: t('LT2'),
-      pot: t('HT3'),
+      pot: t('LT2'),
       crystal: t('HT3'),
 　　　　ticket: t('HT4'),
     },
@@ -273,7 +273,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     overall: 'LT4',
     tiers: {
       sword: t('LT4'),
-      netherite: t('HT5'),
+      netherite: t('LT4'),
       pot: t('LT4'),
       crystal: t('LT4'),
       ticket: t('HT1'),
@@ -286,7 +286,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     overall: 'LT1',
     tiers: {
       sword: t('LT1'),
-      netherite: t('HT2'),
+      netherite: t('LT1'),
       pot: t('HT2'),
     },
     ffa: { kills: 22, level: 5 }, // LT3
@@ -324,7 +324,7 @@ const PLAYER_INPUTS: PlayerInput[] = [
     tiers: {
       sword: t('HT1'),
       netherite: t('HT2'),
-      pot: t('HT2'),
+      pot: t('LT2'),
     },
     ffa: { kills: 0, level: 5 }, // LT3
   },
@@ -333,9 +333,9 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'HT3',
     tiers: {
-      sword: t('LT2'),
+      sword: t('HT3'),
       netherite: t('HT3'),
-      pot: t('HT3'),
+      pot: t('LT3'),
     },
     ffa: { kills: 0, level: 5 }, // LT3
   },
@@ -344,9 +344,9 @@ const PLAYER_INPUTS: PlayerInput[] = [
     region: 'JP',
     overall: 'HT3',
     tiers: {
-      sword: t('LT2'),
+      sword: t('LT3'),
       netherite: t('HT3'),
-      pot: t('LT3'),
+      pot: t('HT3'),
     },
     ffa: { kills: 0, level: 5 }, // LT3
   },
