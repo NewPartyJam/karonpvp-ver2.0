@@ -1,7 +1,10 @@
 /**
- * Deterministic 8×8 pixel-art head generated from the player name.
- * Stands in for Minecraft skin renders until real skins are wired up.
+ * プレイヤーのスキン（顔）を表示する。スキンが取得できない間・取得できなかった場合は、
+ * 名前から生成した8×8のピクセルアートを表示する。
  */
+import { useEffect, useState } from 'react'
+
+import { useSkinTexture } from '@/lib/skins'
 
 const SKINS = ['#f2c7a0', '#e0ac7e', '#c68a5c', '#8d5a3b', '#f6d5b8', '#b97a56']
 const HAIR = ['#2a1d14', '#4b3020', '#111318', '#7a5230', '#d9b45a', '#c4c8d0', '#6b2a2a', '#2f3e66']
@@ -21,7 +24,7 @@ function pick<T>(list: T[], n: number): T {
   return list[n % list.length]
 }
 
-export function PixelAvatar({
+function PixelFallback({
   name,
   size = 40,
   className,
@@ -71,5 +74,53 @@ export function PixelAvatar({
       ))}
       <rect x={0} y={7} width={8} height={1} fill="#000" opacity={0.12} />
     </svg>
+  )
+}
+
+const TEXTURE_BASE = 'https://textures.minecraft.net/texture/'
+
+export function PixelAvatar({
+  name,
+  size = 40,
+  className,
+}: {
+  name: string
+  size?: number
+  className?: string
+}) {
+  const textureId = useSkinTexture(name)
+  const [loaded, setLoaded] = useState<string | null>(null)
+
+  // 画像の読み込みが終わってから切り替える（ちらつき防止）
+  useEffect(() => {
+    if (!textureId) return
+    const img = new Image()
+    img.onload = () => setLoaded(textureId)
+    img.src = TEXTURE_BASE + textureId
+  }, [textureId])
+
+  if (!textureId || loaded !== textureId) {
+    return <PixelFallback name={name} size={size} className={className} />
+  }
+
+  // スキン(64px幅)の顔 (8,8) と帽子レイヤー (40,8) を、size に合わせて拡大表示する
+  const layer = (x: number): React.CSSProperties => ({
+    position: 'absolute',
+    inset: 0,
+    backgroundImage: `url(${TEXTURE_BASE}${textureId})`,
+    backgroundSize: `${size * 8}px auto`,
+    backgroundPosition: `-${(size / 8) * x}px -${size}px`,
+    imageRendering: 'pixelated',
+  })
+
+  return (
+    <span
+      className={className}
+      style={{ position: 'relative', display: 'inline-block', width: size, height: size }}
+      aria-hidden="true"
+    >
+      <span style={layer(8)} />
+      <span style={layer(40)} />
+    </span>
   )
 }
