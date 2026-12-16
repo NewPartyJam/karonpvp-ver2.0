@@ -17,7 +17,36 @@ export type Appeal = {
   decidedAt?: string
 }
 
+/** 申請に添付するプレイ動画・画像・ファイルの許可形式（SVG・HTML等は不可） */
+export const EVIDENCE_TYPES = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'application/zip': 'zip',
+} as const
+/** Netlify Functions のリクエスト上限（約6MB）に収めるための上限 */
+export const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024
+export const EVIDENCE_MAX_FILES = 3
+export const EVIDENCE_MAX_LINKS = 3
+
+export type EvidenceFile = {
+  id: string
+  name: string
+  type: string
+  size: number
+  createdAt: string
+}
+
 export type Application = {
+  /** PvPプレイ動画（任意）。審査員が確認し、暫定ティアの判断に使う */
+  evidence: EvidenceFile[]
+  links: string[]
   id: string
   userId: string
   discordName: string
