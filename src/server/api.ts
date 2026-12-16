@@ -1,6 +1,17 @@
 // /api/* の全ハンドラ（サーバー専用）。TanStack Start の splat ルートから呼ばれる。
 import { z } from 'zod'
 import {
+  MODES,
+  MODE_IDS,
+  PLAYER_INPUTS,
+  TIER_CODES,
+  bestTier,
+  mergeInputs,
+  norm,
+  type ModeId,
+  type PlayerRecord,
+} from '@/data/rankings'
+import {
   EVIDENCE_MAX_BYTES,
   EVIDENCE_MAX_FILES,
   EVIDENCE_MAX_LINKS,
@@ -9,8 +20,13 @@ import {
   TEST_SERVER,
   type Appeal,
   type Application,
+  type AdminApplication,
   type Me,
+  type Region,
   type MyApplication,
+  type MyApplications,
+  type TierMap,
+  type TierChange,
   type Notice,
   type SupportThread,
 } from '@/lib/types'
@@ -22,6 +38,16 @@ import {
   readSession,
   type SessionUser,
 } from './session'
+import {
+  applyTierChanges,
+  findPlayer,
+  loadRecords,
+  mergedPlayers,
+  rankIndex,
+  removePlayer,
+  savePlayer,
+  tiersOf,
+} from './players'
 import { del, get, getBlob, list, newId, put, putBlob } from './store'
 
 class HttpError extends Error {
@@ -179,10 +205,49 @@ async function adminEvent(request: Request, line: string): Promise<void> {
   })
 }
 
+type UserRec = {
+  id: string
+  name: string
+  avatar: string | null
+  createdAt: string
+  /** 初回のティア申請で登録するMCID・地域（以後の申請・昇格試験はこれを使う） */
+  mcid?: string
+  region?: Region
+}
+
+/** 古い形式の申請データにも既定値を補う */
+function fixApp(a: Application): Application {
+  return { kind: 'tier', modes: [], method: null, tiersAtSubmit: {}, evidence: [], links: [], ...a }
+}
+
+async function listApps(): Promise<Application[]> {
+  return (await list<Application>('apps')).map(fixApp)
+}
+
+/** 自分の申請を新しい順に */
+async function userApps(userId: string): Promise<Application[]> {
+  const apps = (await listApps()).filter((a) => a.userId === userId)
+  apps.sort((a, b) => b.id.localeCompare(a.id))
+  return apps
+}
+
+/** 完了していない申請（同時に進められるのは1つだけ） */
+const activeOf = (apps: Application[]) => apps.find((a) => a.status !== 'done')
+
+const modeName = (m: ModeId) => MODES.find((x) => x.id === m)?.name ?? m
+
+function formatTiers(t: TierMap): string {
+  const parts = MODES.filter((m) => t[m.id]).map((m) => `${m.name} ${t[m.id]}`)
+  return parts.length ? parts.join(' / ') : '未登録'
+}
+
+const formatChanges = (cs: TierChange[]) =>
+  cs.map((c) => `${modeName(c.mode)}: ${c.from ?? '未登録'} → ${c.to}`).join('\n')
+
 async function needApp(id: string): Promise<Application> {
   const app = await get<Application>('apps', id)
   if (!app) throw new HttpError(404, '申請が見つかりません')
-  return app
+  return fixApp(app)
 }
 
 async function saveApp(app: Application): Promise<void> {
@@ -292,8 +357,8 @@ async function route(request: Request): Promise<Response> {
       name: d.global_name || d.username,
       avatar: d.avatar ?? null,
     }
-    const existing = await get<{ createdAt: string }>('users', user.id)
-    await put('users', user.id, { ...user, createdAt: existing?.createdAt ?? now() })
+    const existing = await get<UserRec>('users', user.id)
+    await put('users', user.id, { ...existing, ...user, createdAt: existing?.createdAt ?? now() })
 
     const next = cookies.kp_next?.startsWith('/') && !cookies.kp_next.startsWith('//') ? cookies.kp_next : '/apply'
     const headers = new Headers({ Location: next })
@@ -341,6 +406,11 @@ async function route(request: Request): Promise<Response> {
     return json({ skins }, 200, { 'Cache-Control': 'public, max-age=300' })
   }
 
+  // ===== サイトで編集された選手データ（誰でも取得可）=====
+  if (is('GET', 'players')) {
+    return json({ records: await loadRecords() }, 200, { 'Cache-Control': 'public, max-age=30' })
+  }
+
   // ===== ここから先はログイン必須 =====
   const session = await readSession(request)
 
@@ -353,11 +423,11 @@ async function route(request: Request): Promise<Response> {
     let adminPending = 0
     if (admin) {
       const [apps, threads] = await Promise.all([
-        list<Application>('apps'),
+        listApps(),
         list<SupportThread>('support'),
       ])
       adminPending =
-        apps.filter((a) => a.status === 'pending' || a.appeals.some((x) => x.status === 'pending')).length +
+        apps.filter((a) => a.status === 'pending' || a.status === 'testing' || a.appeals.some((x) => x.status === 'pending')).length +
         threads.filter((t) => t.needsReply).length
     }
     return json({
@@ -376,8 +446,8 @@ async function route(request: Request): Promise<Response> {
     if (request.headers.get('x-upload') !== '1') throw new HttpError(400, '不正なリクエストです')
     const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     if (!(type in EVIDENCE_TYPES)) throw new HttpError(415, 'この形式のファイルは添付できません')
-    const app = (await list<Application>('apps')).find((a) => a.userId === user.id)
-    if (!app) throw new HttpError(404, '先にティア申請をしてください')
+    const app = activeOf(await userApps(user.id))
+    if (!app) throw new HttpError(404, '進行中の申請がありません')
     if (app.status === 'done') throw new HttpError(409, 'この申請には添付できません')
     const evidence = app.evidence ?? []
     if (evidence.length >= EVIDENCE_MAX_FILES) {
@@ -412,39 +482,80 @@ async function route(request: Request): Promise<Response> {
     return json({ result: await checkMcid(parsed.data as string) })
   }
 
-  // ----- ティア申請 -----
+  // ----- ティア申請・昇格試験 -----
   if (is('GET', 'applications/mine')) {
-    const apps = await list<Application>('apps')
-    const mine = apps.find((a) => a.userId === user.id)
-    if (!mine) return json({ application: null })
-    return json({ application: { ...mine, canAppeal: canAppeal(mine) } satisfies MyApplication })
+    const rec = await get<UserRec>('users', user.id)
+    const apps = await userApps(user.id)
+    const active = activeOf(apps)
+    const registered = rec?.mcid ? tiersOf(findPlayer(await mergedPlayers(), rec.mcid)) : {}
+    return json({
+      profile: rec?.mcid && rec.region ? { mcid: rec.mcid, region: rec.region } : null,
+      registered,
+      active: active ? { ...active, canAppeal: canAppeal(active) } : null,
+      history: apps.filter((a) => a.status === 'done').slice(0, 10),
+    } satisfies MyApplications)
   }
 
+  // 新規ティア申請（カテゴリーは複数選択可。登録済みのカテゴリーは申請できない）
   if (is('POST', 'apply')) {
     const body = await readBody(
       request,
       z.object({
-        mcid: mcidSchema,
-        region: z.enum(REGIONS, { error: '地域を選択してください' }),
+        mcid: mcidSchema.optional(),
+        region: z.enum(REGIONS, { error: '地域を選択してください' }).optional(),
+        modes: z
+          .array(z.enum(MODE_IDS), { error: 'カテゴリーを選択してください' })
+          .min(1, 'カテゴリーを1つ以上選択してください'),
         links: z.array(linkSchema).max(EVIDENCE_MAX_LINKS, `動画リンクは${EVIDENCE_MAX_LINKS}個までです`).default([]),
       }),
     )
-    const mcid = body.mcid as string
-    const apps = await list<Application>('apps')
-    if (apps.some((a) => a.userId === user.id)) throw new HttpError(409, 'すでに申請済みです')
-    const mcidKey = mcid.toLowerCase().replace(/ /g, '_')
-    if (await get('mcids', mcidKey)) throw new HttpError(409, 'このMCIDはすでに申請されています')
-
-    const check = await checkMcid(mcid)
-    if (check === 'not_found') {
-      throw new HttpError(422, 'このMCIDは見つかりませんでした。綴りをご確認ください')
+    const modes = [...new Set(body.modes)]
+    if (activeOf(await userApps(user.id))) {
+      throw new HttpError(409, '進行中の申請があります。完了するまで新しい申請はできません')
     }
+
+    const rec = (await get<UserRec>('users', user.id)) ?? {
+      id: user.id,
+      name: user.name,
+      avatar: user.avatar,
+      createdAt: now(),
+    }
+    let mcid = rec.mcid
+    let region = rec.region
+    let check: McidCheck = 'exists'
+    if (!mcid || !region) {
+      if (!body.mcid || !body.region) throw new HttpError(400, 'MCIDと地域を入力してください')
+      mcid = body.mcid as string
+      region = body.region
+      const taken = await get<{ userId?: string; appId?: string }>('mcids', norm(mcid))
+      const owner = taken?.userId ?? (taken?.appId ? (await get<Application>('apps', taken.appId))?.userId : undefined)
+      if (taken && owner !== user.id) throw new HttpError(409, 'このMCIDはすでに他のアカウントで使われています')
+      check = await checkMcid(mcid)
+      if (check === 'not_found') {
+        throw new HttpError(422, 'このMCIDは見つかりませんでした。綴りをご確認ください')
+      }
+    }
+
+    // すでにティアが登録されているカテゴリーは申請できない
+    const have = tiersOf(findPlayer(await mergedPlayers(), mcid))
+    const dup = modes.filter((m) => have[m])
+    if (dup.length) {
+      throw new HttpError(
+        409,
+        `${dup.map(modeName).join('・')} はすでにティアが登録されています（昇格試験をご利用ください）`,
+      )
+    }
+
     const app: Application = {
       id: newId(),
+      kind: 'tier',
+      modes,
+      method: null,
+      tiersAtSubmit: have,
       userId: user.id,
       discordName: user.name,
       mcid,
-      region: body.region,
+      region,
       verified: check === 'exists' ? 'exists' : 'unknown',
       status: 'pending',
       testType: null,
@@ -456,23 +567,94 @@ async function route(request: Request): Promise<Response> {
       updatedAt: now(),
     }
     await put('apps', app.id, app)
-    await put('mcids', mcidKey, { appId: app.id })
+    if (!rec.mcid) {
+      await put('users', user.id, { ...rec, mcid, region })
+      await put('mcids', norm(mcid), { userId: user.id })
+    }
+    const names = modes.map(modeName).join('・')
     await notify(user.id, {
       title: 'ティア申請を受け付けました',
-      body: `MCID: ${mcid} / 地域: ${app.region}\n運営がテストを開始するまでお待ちください。`,
+      body: `MCID: ${mcid} / 地域: ${region}\nカテゴリー: ${names}\n運営がテストを開始するまでお待ちください。`,
       from: 'システム',
     })
     await adminEvent(
       request,
-      `📝 新しいティア申請${body.links.length ? '（動画リンクあり）' : ''}\nMCID: ${mcid} / 地域: ${app.region}\nDiscord: ${user.name}${check === 'unknown' ? '\n⚠️ MCIDを自動照合できませんでした。確認してください' : ''}`,
+      `📝 新しいティア申請${body.links.length ? '（動画リンクあり）' : ''}\nMCID: ${mcid} / 地域: ${region}\nカテゴリー: ${names}\nDiscord: ${user.name}${check === 'unknown' ? '\n⚠️ MCIDを自動照合できませんでした。確認してください' : ''}`,
+    )
+    return json({ application: { ...app, canAppeal: false } satisfies MyApplication }, 201)
+  }
+
+  // 昇格試験: ティアを登録済みのカテゴリーのみ。申請された時点で試験開始が確定する
+  if (is('POST', 'promotion')) {
+    const body = await readBody(
+      request,
+      z.object({
+        mode: z.enum(MODE_IDS, { error: 'カテゴリーを選択してください' }),
+        method: z.enum(['server', 'video'], { error: '試験の方法を選択してください' }),
+        links: z.array(linkSchema).max(EVIDENCE_MAX_LINKS, `動画リンクは${EVIDENCE_MAX_LINKS}個までです`).default([]),
+        fileCount: z.number().int().min(0).max(EVIDENCE_MAX_FILES).default(0),
+      }),
+    )
+    const rec = await get<UserRec>('users', user.id)
+    if (!rec?.mcid || !rec.region) {
+      throw new HttpError(403, '先にティア申請でMCIDを登録してください')
+    }
+    if (activeOf(await userApps(user.id))) {
+      throw new HttpError(409, '進行中の申請があります。完了するまで新しい申請はできません')
+    }
+    const have = tiersOf(findPlayer(await mergedPlayers(), rec.mcid))
+    if (!have[body.mode]) {
+      throw new HttpError(403, `${modeName(body.mode)}のティアが登録されていないため、昇格試験は受けられません`)
+    }
+    if (body.method === 'video' && body.links.length === 0 && body.fileCount === 0) {
+      throw new HttpError(400, 'プレイ動画のリンクを入力するか、ファイルを添付してください')
+    }
+
+    const app: Application = {
+      id: newId(),
+      kind: 'promotion',
+      modes: [body.mode],
+      method: body.method,
+      tiersAtSubmit: have,
+      userId: user.id,
+      discordName: user.name,
+      mcid: rec.mcid,
+      region: rec.region,
+      verified: 'exists',
+      status: 'testing', // 運営は拒否できない。申請 = 試験開始
+      testType: null,
+      evidence: [],
+      links: body.links,
+      appeals: [],
+      appealsRejected: 0,
+      createdAt: now(),
+      updatedAt: now(),
+    }
+    await put('apps', app.id, app)
+    await notify(
+      user.id,
+      body.method === 'server'
+        ? {
+            title: '昇格試験を開始します',
+            body: `対象: ${modeName(body.mode)}\nテスト用サーバー（統合版）で審査員と対戦します。\nアドレス: ${TEST_SERVER.address}\nポート: ${TEST_SERVER.port}\n結果に応じてティアが変動します。`,
+            from: 'システム',
+          }
+        : {
+            title: '昇格試験を受け付けました',
+            body: `対象: ${modeName(body.mode)}\n提出されたプレイ動画を審査員が確認します。結果に応じてティアが変動します。`,
+            from: 'システム',
+          },
+    )
+    await adminEvent(
+      request,
+      `⬆️ 昇格試験の申請（試験開始確定）\nMCID: ${rec.mcid} / ${rec.region}\n対象: ${modeName(body.mode)}（現在 ${have[body.mode]}）\n方法: ${body.method === 'server' ? 'jpfdpvp で審査員と対戦' : 'プレイ動画'}\n現在のティア: ${formatTiers(have)}\nDiscord: ${user.name}`,
     )
     return json({ application: { ...app, canAppeal: false } satisfies MyApplication }, 201)
   }
 
   if (is('POST', 'appeal')) {
     const { message } = await readBody(request, z.object({ message: text(1000, '異議申し立ての内容') }))
-    const apps = await list<Application>('apps')
-    const app = apps.find((a) => a.userId === user.id)
+    const app = (await userApps(user.id))[0]
     if (!app || !canAppeal(app)) throw new HttpError(403, '現在、異議申し立てはできません')
     app.appeals.push({ message, createdAt: now(), status: 'pending' })
     await saveApp(app)
@@ -541,9 +723,11 @@ async function route(request: Request): Promise<Response> {
     if (!isAdmin(user.id)) throw new HttpError(403, '権限がありません')
 
     if (is('GET', 'admin/applications')) {
-      const apps = await list<Application>('apps')
+      const [apps, players] = await Promise.all([listApps(), mergedPlayers()])
       apps.sort((a, b) => b.id.localeCompare(a.id))
-      return json({ applications: apps })
+      return json({
+        applications: apps.map((a) => ({ ...a, currentTiers: tiersOf(findPlayer(players, a.mcid)) }) satisfies AdminApplication),
+      })
     }
 
     // 添付ファイルの取得（運営のみ）。形式は許可リストのものだけ。sandbox 付きで配信する
@@ -570,7 +754,9 @@ async function route(request: Request): Promise<Response> {
     if (p) {
       const { type } = await readBody(request, z.object({ type: z.enum(['skip', 'server']) }))
       const app = await needApp(p.id)
-      if (app.status !== 'pending') throw new HttpError(409, 'この申請はテストを開始できる状態ではありません')
+      if (app.kind !== 'tier' || app.status !== 'pending') {
+        throw new HttpError(409, 'この申請はテストを開始できる状態ではありません')
+      }
       app.status = 'testing'
       app.testType = type
       await saveApp(app)
@@ -593,6 +779,7 @@ async function route(request: Request): Promise<Response> {
     if (p) {
       const { reason } = await readBody(request, z.object({ reason: text(1000, '理由') }))
       const app = await needApp(p.id)
+      if (app.kind !== 'tier') throw new HttpError(409, '昇格試験は中断できません')
       if (app.status !== 'pending' && app.status !== 'testing') {
         throw new HttpError(409, 'この申請は中断できる状態ではありません')
       }
@@ -603,13 +790,134 @@ async function route(request: Request): Promise<Response> {
       return json({ ok: true })
     }
 
-    p = is('POST', 'admin/applications/:id/done')
+    // 新規ティア申請の完了: テスト結果のティアをカテゴリーごとに登録する
+    p = is('POST', 'admin/applications/:id/register')
     if (p) {
+      const { entries } = await readBody(
+        request,
+        z.object({
+          entries: z
+            .array(z.object({ mode: z.enum(MODE_IDS), tier: z.enum(TIER_CODES) }))
+            .min(1, '登録するティアを選択してください'),
+        }),
+      )
       const app = await needApp(p.id)
-      if (app.status !== 'testing') throw new HttpError(409, 'テスト中の申請のみ完了にできます')
+      if (app.kind !== 'tier' || app.status !== 'testing') {
+        throw new HttpError(409, 'テスト中の新規ティア申請のみ登録できます')
+      }
+      const seen = new Set<ModeId>()
+      for (const e of entries) {
+        if (!app.modes.includes(e.mode)) throw new HttpError(400, `${modeName(e.mode)}は申請されたカテゴリーではありません`)
+        if (seen.has(e.mode)) throw new HttpError(400, 'カテゴリーが重複しています')
+        seen.add(e.mode)
+      }
+      const changes = await applyTierChanges(
+        app.mcid,
+        app.region,
+        Object.fromEntries(entries.map((e) => [e.mode, e.tier])) as TierMap,
+      )
       app.status = 'done'
+      app.result = { outcome: 'register', changes }
       await saveApp(app)
-      await notify(app.userId, { title: 'テストが完了しました', body: '結果は運営がティアに反映します。' })
+      await notify(app.userId, {
+        title: 'ティアが登録されました',
+        body: `${formatChanges(changes)}\nランキングに反映されます。`,
+      })
+      return json({ ok: true })
+    }
+
+    // 昇格試験の結果: 昇格 / 変動なし / 降格
+    p = is('POST', 'admin/applications/:id/promotion-result')
+    if (p) {
+      const body = await readBody(
+        request,
+        z.object({
+          outcome: z.enum(['promote', 'keep', 'demote']),
+          reason: text(1000, '理由'),
+          modes: z.array(z.enum(MODE_IDS)).default([]),
+          tier: z.enum(TIER_CODES).optional(),
+        }),
+      )
+      const app = await needApp(p.id)
+      if (app.kind !== 'promotion' || app.status !== 'testing') {
+        throw new HttpError(409, '試験中の昇格試験のみ結果を入力できます')
+      }
+      let changes: TierChange[] = []
+      if (body.outcome !== 'keep') {
+        const modes = [...new Set(body.modes)]
+        if (modes.length === 0) throw new HttpError(400, '変動させるカテゴリーを選択してください')
+        if (!body.tier) throw new HttpError(400, 'ティアを選択してください')
+        const to = body.tier
+        const have = tiersOf(findPlayer(await mergedPlayers(), app.mcid))
+        for (const m of modes) {
+          const cur = have[m]
+          if (!cur) throw new HttpError(400, `${modeName(m)}のティアが登録されていません`)
+          const ok = body.outcome === 'promote' ? rankIndex(to) < rankIndex(cur) : rankIndex(to) > rankIndex(cur)
+          if (!ok) {
+            throw new HttpError(
+              400,
+              `${modeName(m)}: 現在の${cur}より${body.outcome === 'promote' ? '高い' : '低い'}ティアを選んでください`,
+            )
+          }
+        }
+        changes = await applyTierChanges(
+          app.mcid,
+          app.region,
+          Object.fromEntries(modes.map((m) => [m, to])) as TierMap,
+        )
+      }
+      app.status = 'done'
+      app.result = { outcome: body.outcome, reason: body.reason, changes }
+      await saveApp(app)
+      const label = { promote: '昇格', keep: '変動なし', demote: '降格' }[body.outcome]
+      await notify(app.userId, {
+        title: `昇格試験の結果：${label}`,
+        body: `理由：${body.reason}${changes.length ? `\n${formatChanges(changes)}` : ''}`,
+      })
+      return json({ ok: true })
+    }
+
+    // ----- 選手データの編集（サイトから直接）-----
+    if (is('GET', 'admin/players')) {
+      const records = await loadRecords()
+      const siteKeys = new Set(records.map((r) => norm(r.name)))
+      return json({
+        players: mergeInputs(records).map((p) => ({ ...p, source: siteKeys.has(norm(p.name)) ? 'site' : 'code' })),
+      })
+    }
+
+    if (is('POST', 'admin/players/save')) {
+      const b = await readBody(
+        request,
+        z.object({
+          name: mcidSchema,
+          region: z.enum(['JP', 'NA', 'AS', 'EU']),
+          overall: z.enum(TIER_CODES).nullable(), // null = 各モードの最高ティアから自動
+          tiers: z.array(z.object({ mode: z.enum(MODE_IDS), tier: z.enum(TIER_CODES) })).max(MODE_IDS.length),
+          ffa: z.object({ kills: z.number().int().min(0).max(99999), level: z.number().int().min(1).max(10) }),
+        }),
+      )
+      const name = b.name as string
+      const existing = findPlayer(await mergedPlayers(), name)
+      const tiers: PlayerRecord['tiers'] = {}
+      for (const e of b.tiers) {
+        const prev = existing?.tiers[e.mode]
+        tiers[e.mode] = { tier: e.tier, wins: prev?.wins ?? 0, losses: prev?.losses ?? 0 }
+      }
+      await savePlayer({
+        name: existing?.name ?? name,
+        region: b.region,
+        overall: b.overall ?? bestTier(tiers),
+        overallAuto: b.overall === null,
+        tiers,
+        ffa: b.ffa,
+      })
+      return json({ ok: true })
+    }
+
+    if (is('POST', 'admin/players/remove')) {
+      const { name } = await readBody(request, z.object({ name: z.string().trim().min(1).max(40) }))
+      await removePlayer(name, PLAYER_INPUTS.some((p) => norm(p.name) === norm(name)))
       return json({ ok: true })
     }
 
