@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
+import { AddEvidence, EvidenceFields, EvidenceSummary, parseLinks, uploadEvidence } from '@/components/evidence-field'
 import { LoginRequired, PortalShell } from '@/components/portal-shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -68,6 +69,8 @@ function ApplyForm({ onDone }: { onDone: () => Promise<void> }) {
   const [region, setRegion] = useState<Region | ''>('')
   const [check, setCheck] = useState<Check>('idle')
   const [error, setError] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [links, setLinks] = useState('')
   const [pending, setPending] = useState(false)
 
   const verify = async () => {
@@ -89,8 +92,16 @@ function ApplyForm({ onDone }: { onDone: () => Promise<void> }) {
     setError('')
     setPending(true)
     try {
-      await api('/api/apply', { body: { mcid, region } })
+      await api('/api/apply', { body: { mcid, region, links: parseLinks(links) } })
       toast.success('申請しました')
+      // 申請が通ったあとにファイルを送る。失敗しても申請は有効（あとから追加できる）
+      for (const f of files) {
+        try {
+          await uploadEvidence(f)
+        } catch (upErr) {
+          toast.error(`${f.name}: ${upErr instanceof Error ? upErr.message : '送信に失敗しました'}。申請画面からもう一度添付できます`)
+        }
+      }
       await onDone()
     } catch (err) {
       setError(err instanceof Error ? err.message : '申請に失敗しました')
@@ -146,6 +157,8 @@ function ApplyForm({ onDone }: { onDone: () => Promise<void> }) {
         </div>
       </fieldset>
 
+      <EvidenceFields files={files} onFiles={setFiles} links={links} onLinks={setLinks} />
+
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -179,6 +192,9 @@ function ApplicationStatus({ app, onChange }: { app: MyApplication; onChange: ()
           <dt className="text-muted-foreground">申請日時</dt>
           <dd>{fmtDate(app.createdAt)}</dd>
         </dl>
+
+        <EvidenceSummary files={app.evidence ?? []} links={app.links ?? []} />
+        {app.status !== 'done' && <AddEvidence current={(app.evidence ?? []).length} onDone={onChange} />}
 
         {app.status === 'pending' && <p className="text-sm">運営がテストを開始するまでお待ちください。結果は右上の通知でお知らせします。</p>}
         {app.status === 'testing' && app.testType === 'server' && (

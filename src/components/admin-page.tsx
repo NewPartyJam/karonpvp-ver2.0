@@ -112,6 +112,42 @@ function TextDialog(props: {
   )
 }
 
+/** 提出されたプレイ動画・画像・ファイル・リンクを運営が確認する */
+function EvidenceReview({ app }: { app: Application }) {
+  const files = app.evidence ?? []
+  const links = app.links ?? []
+  if (files.length === 0 && links.length === 0) return null
+  const src = (id: string) => `/api/admin/evidence/${encodeURIComponent(app.id)}/${encodeURIComponent(id)}`
+  return (
+    <div className="mt-2 grid gap-3 rounded-md border border-sky-500/40 p-3">
+      <p className="text-xs font-medium text-sky-400">提出されたプレイ動画（本人のものか確認してください）</p>
+      {links.map((l) => (
+        <a key={l} href={l} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-primary underline">
+          🔗 {l}
+        </a>
+      ))}
+      {files.map((f) => (
+        <div key={f.id} className="grid gap-1">
+          <span className="text-xs text-muted-foreground">
+            {f.name} ・ {(f.size / 1024 / 1024).toFixed(1)}MB
+          </span>
+          {f.type.startsWith('video/') ? (
+            <video src={src(f.id)} controls preload="none" className="max-h-72 w-full rounded-md bg-black" />
+          ) : f.type.startsWith('image/') ? (
+            <a href={src(f.id)} target="_blank" rel="noopener noreferrer">
+              <img src={src(f.id)} alt={f.name} loading="lazy" className="max-h-72 rounded-md" />
+            </a>
+          ) : (
+            <a href={src(f.id)} download={f.name} className="text-primary underline">
+              📎 ダウンロード
+            </a>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 type Action =
   | { kind: 'interrupt'; app: Application }
   | { kind: 'accept' | 'reject'; app: Application }
@@ -158,6 +194,11 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
                   <Badge variant={a.status === 'interrupted' ? 'destructive' : 'secondary'}>
                     {STATUS_LABEL[a.status]}
                   </Badge>
+                  {((a.evidence ?? []).length > 0 || (a.links ?? []).length > 0) && (
+                    <Badge variant="outline" className="border-sky-500 text-sky-400">
+                      🎥 プレイ動画あり
+                    </Badge>
+                  )}
                   {a.verified === 'unknown' && (
                     <Badge variant="outline" className="border-amber-500 text-amber-400">
                       <TriangleAlert /> 未照合
@@ -169,6 +210,7 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
                   {a.testType && ` ・ ${a.testType === 'skip' ? '飛び級' : 'テスト用サーバー'}`}
                 </p>
                 {a.interruptReason && <p>中断理由：{a.interruptReason}</p>}
+                <EvidenceReview app={a} />
                 {pendingAppeal && (
                   <p className="rounded-md border border-amber-500/50 p-2">
                     異議申し立て：{pendingAppeal.message}
