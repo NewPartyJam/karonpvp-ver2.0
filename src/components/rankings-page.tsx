@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner'
 
 import { AuthNav } from '@/components/auth-nav'
+import { useLivePlayers } from '@/lib/live-players'
 import { CategoryIcon, LogoMark } from '@/components/icons'
 import { PixelAvatar } from '@/components/pixel-avatar'
 import {
@@ -38,6 +39,12 @@ import {
 const PAGE_SIZE = 15
 
 export function RankingsPage({ category }: { category: Category }) {
+  // サイトから編集された選手データを取得し、届いたら画面を作り直す
+  const version = useLivePlayers()
+  return <RankingsPageInner key={version} category={category} />
+}
+
+function RankingsPageInner({ category }: { category: Category }) {
   const [query, setQuery] = useState('')
   const [profile, setProfile] = useState<Player | null>(null)
   const [infoOpen, setInfoOpen] = useState(false)
