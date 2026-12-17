@@ -86,13 +86,28 @@ export function isHigh(tier: TierCode): boolean {
   return tier.startsWith('HT')
 }
 
+/** 称号（累計ポイントで決まる）。小さい順に並べる */
+export const RANK_TITLES = [
+  { name: 'Rookie', min: 0 },
+  { name: 'Combat Novice', min: 10 },
+  { name: 'Combat Cadet', min: 15 },
+  { name: 'Combat Specialist', min: 40 },
+  { name: 'Combat Ace', min: 80 },
+  { name: 'Combat Master', min: 150 },
+  { name: 'Combat Grandmaster', min: 250 },
+] as const
+
+/** 称号の段階（0 = Rookie … 6 = Combat Grandmaster） */
+export function rankLevel(points: number): number {
+  let level = 0
+  RANK_TITLES.forEach((t, i) => {
+    if (points >= t.min) level = i
+  })
+  return level
+}
+
 export function rankTitle(points: number): string {
-  if (points >= 250) return 'Combat Grandmaster'
-  if (points >= 150) return 'Combat Master'
-  if (points >= 80) return 'Combat Ace'
-  if (points >= 40) return 'Combat Specialist'
-  if (points >= 15) return 'Combat Cadet'
-  return 'Rookie'
+  return RANK_TITLES[rankLevel(points)].name
 }
 
 export const FFA_LEVEL_MIN = 1
