@@ -9,7 +9,6 @@ import {
   Headset,
   House,
   Info,
-  Medal,
   Search,
   Server,
   Swords,
@@ -18,13 +17,14 @@ import {
 import { toast } from 'sonner'
 
 import { AuthNav } from '@/components/auth-nav'
+import { InfoContent } from '@/components/info-dialog'
+import { RankEmblem, RegionBadge } from '@/components/rank-badges'
 import { useLivePlayers } from '@/lib/live-players'
 import { CategoryIcon, LogoMark } from '@/components/icons'
 import { PixelAvatar } from '@/components/pixel-avatar'
 import {
   MODES,
   SITE,
-  TIER_POINTS,
   ffaTier,
   getMode,
   getRankings,
@@ -70,24 +70,7 @@ function RankingsPageInner({ category }: { category: Category }) {
       </main>
       <SiteFooter />
       <Modal open={infoOpen} onClose={() => setInfoOpen(false)} labelledBy="info-title">
-        <h2 id="info-title">ランキングについて</h2>
-        <p>
-          総合ランキングは、総合ティアの高い順（同ティアはティアポイントの合計順）に並びます。各モードではHT1からLT5までのティアでプレイヤーを掲載しています。
-        </p>
-        <p>
-          FFAは総侵略数及びFFAティアの上位10名を表示します。FFAは戦争時においての雑魚殲滅力、多数対多数、一対多数などの総合的な戦争経験能力を指します。FFAティアは1〜10の数値で指定します（1 = LT5、9 = LT1、10 = HT1）。
-        </p>
-        <p>
-          SwordはCPS・AIM・ステップ・ジャンプリセット・Wタップ、Npotはネザライト装備・pot・剣・トーテム・金リンゴを用意した状態での総合的な強さ、potはPotの使い方・インベントリ整理全般、ticketは運営とのレスバトル、いわゆるticketpvpの実力を判断材料にティアを認定しています。
-        <ul className="hg-points">
-          {Object.entries(TIER_POINTS).map(([tier, pts]) => (
-            <li key={tier} className={`hg-tierchip t${tierLevel(tier as never)}`}>
-              <strong>{tier}</strong>
-              <span>{pts}pt</span>
-            </li>
-          ))}
-        </ul>
-        <p className="hg-muted-note">現在は手動で更新している暫定データです。</p>
+        <InfoContent />
       </Modal>
       <Modal open={!!profile} onClose={() => setProfile(null)} labelledBy="profile-name">
         {profile && <Profile player={profile} />}
@@ -338,12 +321,16 @@ function OverallList({
         >
           <Podium rank={rank} name={player.name} />
           <span className="hg-player">
-            <span className="hg-player-name">{player.name}</span>
+            <span className="hg-player-head">
+              <span className="hg-player-name">{player.name}</span>
+              <RegionBadge region={player.region} />
+            </span>
             <span className="hg-player-note">
-              <Medal />
-              <span>
-                総合 {player.overall} · {rankTitle(player.points)}（{player.points} pt）
-              </span>
+              <RankEmblem points={player.points} />
+              <span className="hg-title">{rankTitle(player.points)}</span>
+            </span>
+            <span className="hg-player-meta">
+              総合 {player.overall} · {player.points} pt
             </span>
           </span>
           <span className="hg-chips">
@@ -444,7 +431,10 @@ function FfaList({ query }: { query: string }) {
               <div key={player.name} className="hg-rank-row hg-ffa-entry">
                 <Podium rank={rank} name={player.name} />
                 <span className="hg-player">
-                  <span className="hg-player-name">{player.name}</span>
+                  <span className="hg-player-head">
+                    <span className="hg-player-name">{player.name}</span>
+                    <RegionBadge region={player.region} />
+                  </span>
                 </span>
                 <span className="hg-chips hg-ffa-values">
                   {metric === 'kills' ? (
@@ -524,6 +514,7 @@ function TierGrid({
                 >
                   <PixelAvatar name={p.name} size={26} className="hg-avatar" />
                   <span className="hg-member-name">{p.name}</span>
+                  <RegionBadge region={p.region} />
                   <span className="hg-chevrons" aria-label={high ? 'High Tier' : 'Low Tier'}>
                     {high ? <ChevronsUp /> : <ChevronsDown />}
                   </span>
@@ -547,16 +538,18 @@ function Profile({ player }: { player: Player }) {
       <div className="hg-profile-top">
         <PixelAvatar name={player.name} size={64} className="hg-avatar" />
         <div>
-          <h2 id="profile-name">{player.name}</h2>
+          <div className="hg-player-head">
+            <h2 id="profile-name">{player.name}</h2>
+            <RegionBadge region={player.region} />
+          </div>
           <p className="hg-profile-sub">
-            <Medal /> 総合 {player.overall} · {rankTitle(player.points)} · #{rank} ·{' '}
-            {player.points} pt
+            <RankEmblem points={player.points} size={22} />
+            <span className="hg-title">{rankTitle(player.points)}</span>
           </p>
           <p className="hg-profile-sub">
-            地域 {player.region}
-            {player.matches > 0 &&
-              ` · ${player.matches.toLocaleString('ja-JP')} 試合`}{' '}
-            · FFA {player.ffa.kills.toLocaleString('ja-JP')} キル（{ffa}）
+            総合 {player.overall} · #{rank} · {player.points} pt
+            {player.matches > 0 && ` · ${player.matches.toLocaleString('ja-JP')} 試合`} · FFA{' '}
+            {player.ffa.kills.toLocaleString('ja-JP')} キル（{ffa}）
           </p>
         </div>
       </div>
