@@ -195,14 +195,43 @@ async function notify(
   await put('notices', `${userId}/${id}`, notice)
 }
 
-/** 管理者への通知キュー。MWS 上の Bot が /api/bot/events を取りに来て Discord DM で送る */
+/** Discord の Bot トークンで運営にDMを送る。成功したら true */
+async function sendAdminDm(text: string): Promise<boolean> {
+  const token = process.env.DISCORD_BOT_TOKEN
+  if (!token) return false
+  const headers = { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' }
+  const results = await Promise.allSettled(
+    adminIds().map(async (adminId) => {
+      const ch = await fetch('https://discord.com/api/v10/users/@me/channels', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ recipient_id: adminId }),
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!ch.ok) throw new Error(`DM channel: HTTP ${ch.status}`)
+      const { id } = (await ch.json()) as { id: string }
+      const msg = await fetch(`https://discord.com/api/v10/channels/${id}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ content: text.slice(0, 1900) }),
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!msg.ok) throw new Error(`DM send: HTTP ${msg.status}`)
+    }),
+  )
+  for (const r of results) if (r.status === 'rejected') console.error('管理者DMに失敗:', r.reason)
+  return results.some((r) => r.status === 'fulfilled')
+}
+
+/**
+ * 管理者への通知。まずサイトから直接 Discord DM を送る。
+ * 送れなかった場合（トークン未設定・Discord側の障害など）は、/api/bot/events 用のキューに残す
+ */
 async function adminEvent(request: Request, line: string): Promise<void> {
+  const text = `${line}\n${siteUrl(request)}/admin`
+  if (await sendAdminDm(text)) return
   const id = newId()
-  await put('events', id, {
-    id,
-    text: `${line}\n${siteUrl(request)}/admin`,
-    createdAt: now(),
-  })
+  await put('events', id, { id, text, createdAt: now() })
 }
 
 type UserRec = {
