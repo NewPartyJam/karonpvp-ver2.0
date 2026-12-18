@@ -53,7 +53,7 @@ export type TierMap = Partial<Record<ModeId, TierCode>>
 export type TierChange = { mode: ModeId; from: TierCode | null; to: TierCode }
 
 export type AppResult = {
-  outcome: PromotionOutcome | 'register'
+  outcome: PromotionOutcome | 'register' | 'reject'
   reason?: string
   changes: TierChange[]
 }
@@ -68,6 +68,12 @@ export type Application = {
   /** 申請時点の登録済みティア（運営向けの表示用） */
   tiersAtSubmit: TierMap
   result?: AppResult
+  /** normal = 動画・実績つきの通常申請 / objection = 情報不足で受け付けられなかった人の異議申し立て */
+  via: 'normal' | 'objection'
+  /** 実績の記述（動画がない人は必須。動画がある人も任意で記入できる） */
+  achievements: string
+  /** 異議申し立て時のみ（任意）。Java Edition の MCID */
+  javaMcid?: string
   /** PvPプレイ動画（任意）。審査員が確認し、暫定ティアの判断に使う */
   evidence: EvidenceFile[]
   links: string[]
@@ -87,7 +93,7 @@ export type Application = {
   updatedAt: string
 }
 
-export type MyApplication = Application & { canAppeal: boolean }
+export type MyApplication = Application
 
 /** /api/applications/mine の応答 */
 export type MyApplications = {
