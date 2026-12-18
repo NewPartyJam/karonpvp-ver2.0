@@ -116,38 +116,73 @@ export function FilePicker({
   )
 }
 
-/** 申請フォーム用: 任意項目のまとまり */
+/** 申請・昇格試験フォーム共通: プレイ動画（任意）と実績の記述 */
 export function EvidenceFields({
   files,
   onFiles,
   links,
   onLinks,
+  achievements,
+  onAchievements,
 }: {
   files: File[]
   onFiles: (f: File[]) => void
   links: string
   onLinks: (v: string) => void
+  achievements: string
+  onAchievements: (v: string) => void
 }) {
+  const hasVideo = files.length > 0 || parseLinks(links).length > 0
   return (
-    <fieldset className="grid gap-3 rounded-lg border p-4">
-      <legend className="px-1 text-sm font-medium">
-        PvPプレイ動画の貼り付け（審査員がチェックし、暫定ティアを作成します）<span className="text-muted-foreground">【任意】</span>
-      </legend>
-      <p className="text-sm font-medium text-amber-400">
-        ※捏造・盗用はやめてください。本人のプレイ動画のみを許可します
-      </p>
-      <FilePicker files={files} onChange={onFiles} />
+    <div className="grid gap-4">
+      <div className="rounded-lg border border-amber-500/50 p-4 text-sm">
+        <p className="mb-2 font-bold text-amber-400">審査について</p>
+        <ul className="grid list-disc gap-1 pl-5">
+          <li>
+            審査員は<strong>プレイ動画のみ</strong>で判断します。そのため、<strong>Java Editionでの戦闘</strong>のプレイ動画も評価の対象です。
+          </li>
+          <li>他の人が撮影した動画でも、戦っている相手が<strong>申請者本人</strong>であれば、その動画を提出して構いません。</li>
+          <li>
+            プレイ動画がない場合は、代わりに<strong>実績の記述</strong>で申請できます。動画を提出できる方も、ティア振り分けの正確性を上げるため、実績を記入できます（任意）。
+          </li>
+        </ul>
+      </div>
+
+      <fieldset className="grid gap-3 rounded-lg border p-4">
+        <legend className="px-1 text-sm font-medium">
+          PvPプレイ動画の貼り付け（審査員がチェックし、暫定ティアを作成します）
+          <span className="text-muted-foreground">【プレイ動画・キルログのスクリーンショットは任意】</span>
+        </legend>
+        <p className="text-sm font-medium text-amber-400">
+          ※捏造・盗用はやめてください。本人が戦っている動画のみを許可します
+        </p>
+        <FilePicker files={files} onChange={onFiles} />
+        <div className="grid gap-2">
+          <Label htmlFor="evidence-links">動画リンク（YouTube・Medalなど。1行に1つ、最大{EVIDENCE_MAX_LINKS}つ）</Label>
+          <Textarea
+            id="evidence-links"
+            value={links}
+            rows={3}
+            placeholder={'https://www.youtube.com/watch?v=...'}
+            onChange={(e) => onLinks(e.target.value)}
+          />
+        </div>
+      </fieldset>
+
       <div className="grid gap-2">
-        <Label htmlFor="evidence-links">動画リンク（YouTube・Medalなど。1行に1つ、最大{EVIDENCE_MAX_LINKS}つ）</Label>
+        <Label htmlFor="achievements">
+          実績の記述 {hasVideo ? <span className="text-muted-foreground">（任意）</span> : <span className="text-amber-400">（動画がない場合は必須）</span>}
+        </Label>
         <Textarea
-          id="evidence-links"
-          value={links}
-          rows={3}
-          placeholder={'https://www.youtube.com/watch?v=...'}
-          onChange={(e) => onLinks(e.target.value)}
+          id="achievements"
+          value={achievements}
+          rows={4}
+          maxLength={2000}
+          placeholder={'例：\nSwettyMC（総合LT1）に4-3で勝利した\nHruka657とlevelJP5087を2人同時に相手して勝利した'}
+          onChange={(e) => onAchievements(e.target.value)}
         />
       </div>
-    </fieldset>
+    </div>
   )
 }
 
@@ -198,7 +233,7 @@ export function AddEvidence({ current, onDone }: { current: number; onDone: () =
   return (
     <div className="grid gap-2 border-t pt-4">
       <p className="text-sm font-medium">プレイ動画を追加する（任意）</p>
-      <p className="text-sm font-medium text-amber-400">※捏造・盗用はやめてください。本人のプレイ動画のみを許可します</p>
+      <p className="text-sm font-medium text-amber-400">※捏造・盗用はやめてください。本人が戦っている動画のみを許可します</p>
       <FilePicker files={files} onChange={setFiles} remaining={remaining} />
       {files.length > 0 && (
         <Button size="sm" className="justify-self-start" disabled={pending} onClick={() => void send()}>

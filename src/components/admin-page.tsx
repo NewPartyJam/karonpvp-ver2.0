@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { STATUS_LABEL, changesText, modeName } from '@/components/apply-page'
+import { changesText, modeName } from '@/components/apply-page'
 import { LoginRequired, PortalShell } from '@/components/portal-shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -67,6 +67,7 @@ function TextDialog(props: {
   description: string
   label: string
   submitLabel: string
+  optional?: boolean
   onSubmit: (text: string) => Promise<void>
 }) {
   const [value, setValue] = useState('')
@@ -97,7 +98,7 @@ function TextDialog(props: {
             <DialogDescription>{props.description}</DialogDescription>
           </DialogHeader>
           <Label htmlFor="dlg-text">{props.label}</Label>
-          <Textarea id="dlg-text" value={value} maxLength={2000} required onChange={(e) => setValue(e.target.value)} />
+          <Textarea id="dlg-text" value={value} maxLength={2000} required={!props.optional} onChange={(e) => setValue(e.target.value)} />
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -107,7 +108,7 @@ function TextDialog(props: {
             <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
               キャンセル
             </Button>
-            <Button type="submit" disabled={pending || !value.trim()}>
+            <Button type="submit" disabled={pending || (!props.optional && !value.trim())}>
               {props.submitLabel}
             </Button>
           </DialogFooter>
@@ -118,7 +119,7 @@ function TextDialog(props: {
 }
 
 /** 提出されたプレイ動画・画像・ファイル・リンクを運営が確認する */
-function EvidenceReview({ app }: { app: Application }) {
+function EvidenceReview({ app }: { app: AdminApplication }) {
   const files = app.evidence ?? []
   const links = app.links ?? []
   if (files.length === 0 && links.length === 0) return null
@@ -154,9 +155,7 @@ function EvidenceReview({ app }: { app: Application }) {
 }
 
 type Action =
-  | { kind: 'interrupt'; app: AdminApplication }
-  | { kind: 'accept' | 'reject'; app: AdminApplication }
-  | { kind: 'start'; app: AdminApplication }
+  | { kind: 'reject'; app: AdminApplication }
   | { kind: 'register'; app: AdminApplication }
   | { kind: 'result'; outcome: 'promote' | 'keep' | 'demote'; app: AdminApplication }
 
@@ -226,9 +225,9 @@ function RegisterDialog({
     <Dialog open={!!app} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>ティアを登録して完了</DialogTitle>
+          <DialogTitle>受理してティアを登録</DialogTitle>
           <DialogDescription>
-            {app?.mcid} のテスト結果を、カテゴリーごとに選んでください。「登録しない」のカテゴリーは登録されません。
+            {app?.mcid} の審査結果を、カテゴリーごとに選んでください。「登録しない」のカテゴリーは登録されません。送信すると申請者に通知されます。
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
@@ -399,7 +398,8 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
     <>
       <ul className="mt-4 grid gap-3">
         {apps.map((a) => {
-          const pendingAppeal = a.appeals.find((x) => x.status === 'pending')
+          const open = a.status !== 'done'
+          const objection = a.via === 'objection'
           return (
             <li key={a.id} className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_auto]">
               <div className="grid gap-1 text-sm">
@@ -409,9 +409,12 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
                   <Badge className={a.kind === 'promotion' ? 'bg-violet-600 text-white' : ''} variant={a.kind === 'promotion' ? 'default' : 'secondary'}>
                     {a.kind === 'promotion' ? '昇格試験' : '新規ティア申請'}
                   </Badge>
-                  <Badge variant={a.status === 'interrupted' ? 'destructive' : 'secondary'}>
-                    {a.kind === 'promotion' && a.status === 'testing' ? '試験中' : STATUS_LABEL[a.status]}
-                  </Badge>
+                  {objection && (
+                    <Badge variant="outline" className="border-amber-500 text-amber-400">
+                      ⚖️ 異議申し立て（情報不足）
+                    </Badge>
+                  )}
+                  <Badge variant={open ? 'default' : 'secondary'}>{open ? '要審査' : '完了'}</Badge>
                   {((a.evidence ?? []).length > 0 || (a.links ?? []).length > 0) && (
                     <Badge variant="outline" className="border-sky-500 text-sky-400">
                       🎥 プレイ動画あり
@@ -423,47 +426,50 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
                     </Badge>
                   )}
                 </div>
-                <p className="text-muted-foreground">
-                  Discord: {a.discordName} ・ {fmtDate(a.createdAt)}
-                  {a.testType && ` ・ ${a.testType === 'skip' ? '飛び級' : 'テスト用サーバー'}`}
-                </p>
-                <p>
-                  カテゴリー：<strong>{a.modes.map(modeName).join('・') || '—'}</strong>
-                  {a.kind === 'promotion' && ` ・ 方法：${a.method === 'server' ? 'jpfdpvpで審査員と対戦' : 'プレイ動画'}`}
-                </p>
-                <p>現在のティア：{tiersText(a.currentTiers)}</p>
+                <p className="text-muted-foreground">{fmtDate(a.createdAt)}</p>
+                <dl className="grid grid-cols-[7.5rem_1fr] gap-y-0.5">
+                  <dt className="text-muted-foreground">BE MCID</dt>
+                  <dd>{a.mcid}</dd>
+                  <dt className="text-muted-foreground">Discord</dt>
+                  <dd className="break-all">
+                    {a.discordName}（ID: {a.userId}）
+                  </dd>
+                  {objection && (
+                    <>
+                      <dt className="text-muted-foreground">Java MCID</dt>
+                      <dd>{a.javaMcid ?? '未記入'}</dd>
+                    </>
+                  )}
+                  <dt className="text-muted-foreground">カテゴリー</dt>
+                  <dd>
+                    <strong>{a.modes.map(modeName).join('・') || '—'}</strong>
+                  </dd>
+                  <dt className="text-muted-foreground">現在のティア</dt>
+                  <dd>{tiersText(a.currentTiers)}</dd>
+                </dl>
+                {a.achievements && (
+                  <div className="mt-1 rounded-md border p-2">
+                    <p className="text-xs text-muted-foreground">実績の記述</p>
+                    <p className="whitespace-pre-wrap">{a.achievements}</p>
+                  </div>
+                )}
                 {a.result && (
                   <p>
-                    結果：{{ register: '登録', promote: '昇格', keep: '変動なし', demote: '降格' }[a.result.outcome]}
+                    結果：{{ register: '登録', promote: '昇格', keep: '変動なし', demote: '降格', reject: '棄却' }[a.result.outcome]}
                     {a.result.changes.length > 0 && `（${changesText(a.result.changes)}）`}
+                    {a.result.reason && ` ・ ${a.result.reason}`}
                   </p>
                 )}
-                {a.interruptReason && <p>中断理由：{a.interruptReason}</p>}
                 <EvidenceReview app={a} />
-                {pendingAppeal && (
-                  <p className="rounded-md border border-amber-500/50 p-2">
-                    異議申し立て：{pendingAppeal.message}
-                  </p>
-                )}
               </div>
 
               <div className="flex flex-col gap-2 sm:w-44">
-                {a.kind === 'tier' && a.status === 'pending' && (
-                  <Button size="sm" onClick={() => setAction({ kind: 'start', app: a })}>
-                    テストを開始する
-                  </Button>
-                )}
-                {a.kind === 'tier' && a.status === 'testing' && (
+                {open && a.kind === 'tier' && (
                   <Button size="sm" onClick={() => setAction({ kind: 'register', app: a })}>
-                    ティアを登録して完了
+                    受理（ティアを登録）
                   </Button>
                 )}
-                {a.kind === 'tier' && (a.status === 'pending' || a.status === 'testing') && (
-                  <Button size="sm" variant="destructive" onClick={() => setAction({ kind: 'interrupt', app: a })}>
-                    テストを中断する
-                  </Button>
-                )}
-                {a.kind === 'promotion' && a.status === 'testing' && (
+                {open && a.kind === 'promotion' && (
                   <>
                     <Button size="sm" onClick={() => setAction({ kind: 'result', outcome: 'promote', app: a })}>
                       昇格
@@ -476,15 +482,11 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
                     </Button>
                   </>
                 )}
-                {pendingAppeal && (
-                  <>
-                    <Button size="sm" onClick={() => setAction({ kind: 'accept', app: a })}>
-                      異議申し立てを受理
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'reject', app: a })}>
-                      異議申し立てを拒否
-                    </Button>
-                  </>
+                {/* 昇格試験は運営が拒否できない。棄却できるのは新規申請と、異議申し立てのみ */}
+                {open && (a.kind === 'tier' || objection) && (
+                  <Button size="sm" variant="outline" className="border-destructive text-destructive" onClick={() => setAction({ kind: 'reject', app: a })}>
+                    棄却
+                  </Button>
                 )}
               </div>
             </li>
@@ -492,50 +494,6 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
         })}
       </ul>
 
-      {/* テスト開始: 飛び級 or テスト用サーバー */}
-      <Dialog open={action?.kind === 'start'} onOpenChange={(o) => !o && setAction(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>テストを開始する</DialogTitle>
-            <DialogDescription>
-              {action?.app.mcid} のテスト方法を選んでください。相手の通知に内容が届きます。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-2">
-            <Button
-              onClick={() =>
-                action &&
-                void run(`${base(action.app)}/start`, { type: 'server' }, 'テストを開始しました')
-                  .then(() => setAction(null))
-                  .catch((e: unknown) => toast.error(e instanceof Error ? e.message : '失敗しました'))
-              }
-            >
-              テスト用サーバーでテストする
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() =>
-                action &&
-                void run(`${base(action.app)}/start`, { type: 'skip' }, '飛び級として通知しました')
-                  .then(() => setAction(null))
-                  .catch((e: unknown) => toast.error(e instanceof Error ? e.message : '失敗しました'))
-              }
-            >
-              飛び級（テスト免除・ティアは直接振り分け）
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <TextDialog
-        open={action?.kind === 'interrupt'}
-        onOpenChange={(o) => !o && setAction(null)}
-        title="テストを中断する"
-        description="送信すると、相手に「テストを受け付けられませんでした」と理由が通知されます。"
-        label="理由"
-        submitLabel="送信"
-        onSubmit={(reason) => run(`${base(action!.app)}/interrupt`, { reason }, '中断を通知しました')}
-      />
       <RegisterDialog
         key={action?.kind === 'register' ? action.app.id : 'reg-none'}
         app={action?.kind === 'register' ? action.app : null}
@@ -549,15 +507,14 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
         onSubmit={(body) => run(`${base(action!.app)}/promotion-result`, body, '結果を通知しました')}
       />
       <TextDialog
-        open={action?.kind === 'accept' || action?.kind === 'reject'}
+        open={action?.kind === 'reject'}
         onOpenChange={(o) => !o && setAction(null)}
-        title={action?.kind === 'accept' ? '異議申し立てを受理する' : '異議申し立てを拒否する'}
-        description="理由を入力して送信すると、相手に通知されます。"
-        label="理由"
-        submitLabel="送信"
-        onSubmit={(reason) =>
-          run(`${base(action!.app)}/appeal`, { decision: action!.kind, reason }, '通知しました')
-        }
+        title="棄却する"
+        description="「十分な要素が確認できなかったため受け付けられなかった」旨と、サポートメニューから問い合わせできる旨が、申請者に通知されます。"
+        label="備考（任意）"
+        submitLabel="棄却を通知"
+        optional
+        onSubmit={(note) => run(`${base(action!.app)}/reject`, { note }, '棄却を通知しました')}
       />
     </>
   )

@@ -5,37 +5,34 @@ import {
   AddEvidence,
   EvidenceFields,
   EvidenceSummary,
-  FilePicker,
   parseLinks,
   uploadEvidence,
 } from '@/components/evidence-field'
 import { LoginRequired, PortalShell } from '@/components/portal-shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { MODES, type ModeId } from '@/data/rankings'
-import { api, fmtDate } from '@/lib/api'
+import { ApiError, api, fmtDate } from '@/lib/api'
 import { useMe } from '@/lib/me'
 import {
-  EVIDENCE_MAX_LINKS,
   REGIONS,
-  TEST_SERVER,
   type Application,
   type MyApplication,
   type MyApplications,
   type Region,
   type TierChange,
 } from '@/lib/types'
-
-export const STATUS_LABEL = {
-  pending: '申請受付中',
-  testing: 'テスト中',
-  interrupted: 'テスト中断',
-  done: '完了',
-} as const
 
 export const modeName = (m: ModeId) => MODES.find((x) => x.id === m)?.name ?? m
 export const changesText = (cs: TierChange[]) =>
@@ -106,6 +103,115 @@ export function ApplyPage() {
 
 type Check = 'idle' | 'checking' | 'exists' | 'not_found' | 'unknown'
 
+
+/** 情報不足で受け付けられなかったときの案内。「こちら」から異議を申し立てる */
+function InsufficientNotice({ onObjection }: { onObjection: () => void }) {
+  return (
+    <p role="alert" className="rounded-md border border-destructive/60 p-3 text-sm text-destructive">
+      情報が不足しているため、申請を受け付けられませんでした。<strong>play.karon.jp</strong>
+      からかろEarthのサーバーに参加して、名を広めるか、PvPプレイ動画を作成してください。異議がある場合は
+      <button type="button" className="mx-0.5 font-bold underline underline-offset-2" onClick={onObjection}>
+        こちら
+      </button>
+      から申し立てできます。
+    </p>
+  )
+}
+
+/** 異議申し立ての確認。Java Edition の MCID は任意（見つからなければ送信できない） */
+function ObjectionDialog({
+  open,
+  onClose,
+  onSend,
+}: {
+  open: boolean
+  onClose: () => void
+  onSend: (javaMcid: string) => Promise<void>
+}) {
+  const [java, setJava] = useState('')
+  const [check, setCheck] = useState<'idle' | 'checking' | 'exists' | 'not_found' | 'unknown'>('idle')
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+
+  const verify = async () => {
+    if (!java.trim()) return
+    setCheck('checking')
+    try {
+      const r = await api<{ result: typeof check }>(`/api/verify?edition=java&mcid=${encodeURIComponent(java.trim())}`)
+      setCheck(r.result)
+    } catch {
+      setCheck('unknown')
+    }
+  }
+
+  const send = async () => {
+    setPending(true)
+    setError('')
+    try {
+      await onSend(java.trim())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '送信に失敗しました')
+      if (e instanceof ApiError && e.code === 'java_not_found') setCheck('not_found')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>異議を申し立てる</DialogTitle>
+          <DialogDescription className="leading-relaxed">
+            異議を運営に通知します。異議を受け付けたモデレーターは、あなたのプレイヤー情報を参考に、知名度に基づいた強さを審査します。知名度が不足している場合、異議申し立ては却下されます。却下された異議に不服がある場合は、サポートメニューから運営に直接お問い合わせください。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-2">
+          <Label htmlFor="java-mcid">
+            Java EditionのMCID <span className="text-muted-foreground">（任意）</span>
+          </Label>
+          <Input
+            id="java-mcid"
+            value={java}
+            maxLength={16}
+            autoComplete="off"
+            aria-invalid={check === 'not_found'}
+            onChange={(e) => {
+              setJava(e.target.value)
+              setCheck('idle')
+              setError('')
+            }}
+            onBlur={() => void verify()}
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            審査員は、知名度を調べるため、Java Editionでの知名度も確認する場合があります。Java Editionをお持ちでない場合や、公開したくない場合は、この項目をスキップしてください。なお、記入してもティアの選定が確実になるわけではありません。ご了承ください。
+          </p>
+          <p className="text-xs" role="status">
+            {check === 'checking' && '照合中…'}
+            {check === 'exists' && '✓ MCIDを確認できました'}
+            {check === 'not_found' && <span className="text-destructive">このMCIDは見つかりませんでした</span>}
+          </p>
+        </div>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            キャンセル
+          </Button>
+          <Button type="button" disabled={pending || check === 'not_found' || check === 'checking'} onClick={() => void send()}>
+            異議を送信
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 /** 新規ティア申請: カテゴリーは自由に複数選択（全選択も可）。登録済みのカテゴリーは選べない */
 function TierApplyForm({ data, onDone }: { data: MyApplications; onDone: () => Promise<void> }) {
   const { profile, registered } = data
@@ -114,6 +220,9 @@ function TierApplyForm({ data, onDone }: { data: MyApplications; onDone: () => P
   const [modes, setModes] = useState<ModeId[]>([])
   const [files, setFiles] = useState<File[]>([])
   const [links, setLinks] = useState('')
+  const [achievements, setAchievements] = useState('')
+  const [insufficient, setInsufficient] = useState(false)
+  const [objecting, setObjecting] = useState(false)
   const [check, setCheck] = useState<Check>('idle')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -134,29 +243,38 @@ function TierApplyForm({ data, onDone }: { data: MyApplications; onDone: () => P
 
   const toggle = (id: ModeId) => setModes((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
 
+  const send = async (objection?: { javaMcid?: string }) => {
+    await api('/api/apply', {
+      body: {
+        ...(profile ? {} : { mcid, region }),
+        modes,
+        links: parseLinks(links),
+        fileCount: files.length,
+        achievements,
+        ...(objection ? { objection: { javaMcid: objection.javaMcid || undefined } } : {}),
+      },
+    })
+    toast.success(objection ? '異議を送信しました' : '申請しました')
+    for (const f of files) {
+      try {
+        await uploadEvidence(f)
+      } catch (upErr) {
+        toast.error(`${f.name}: ${upErr instanceof Error ? upErr.message : '送信に失敗しました'}。申請画面からもう一度添付できます`)
+      }
+    }
+    await onDone()
+  }
+
   const submit = async (e: React.SyntheticEvent) => {
     e.preventDefault()
     setError('')
+    setInsufficient(false)
     setPending(true)
     try {
-      await api('/api/apply', {
-        body: {
-          ...(profile ? {} : { mcid, region }),
-          modes,
-          links: parseLinks(links),
-        },
-      })
-      toast.success('申請しました')
-      for (const f of files) {
-        try {
-          await uploadEvidence(f)
-        } catch (upErr) {
-          toast.error(`${f.name}: ${upErr instanceof Error ? upErr.message : '送信に失敗しました'}。申請画面からもう一度添付できます`)
-        }
-      }
-      await onDone()
+      await send()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '申請に失敗しました')
+      if (err instanceof ApiError && err.code === 'insufficient') setInsufficient(true)
+      else setError(err instanceof Error ? err.message : '申請に失敗しました')
     } finally {
       setPending(false)
     }
@@ -245,8 +363,16 @@ function TierApplyForm({ data, onDone }: { data: MyApplications; onDone: () => P
         )}
       </fieldset>
 
-      <EvidenceFields files={files} onFiles={setFiles} links={links} onLinks={setLinks} />
+      <EvidenceFields
+        files={files}
+        onFiles={setFiles}
+        links={links}
+        onLinks={setLinks}
+        achievements={achievements}
+        onAchievements={setAchievements}
+      />
 
+      {insufficient && <InsufficientNotice onObjection={() => setObjecting(true)} />}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -258,41 +384,63 @@ function TierApplyForm({ data, onDone }: { data: MyApplications; onDone: () => P
       >
         {pending ? '送信中…' : '申請する'}
       </Button>
+      <ObjectionDialog
+        open={objecting}
+        onClose={() => setObjecting(false)}
+        onSend={async (javaMcid) => {
+          await send({ javaMcid })
+          setObjecting(false)
+        }}
+      />
     </form>
   )
 }
 
-/** 昇格試験: ティアを登録済みのカテゴリーでのみ申請できる。申請 = 試験開始確定 */
+/** 昇格試験: ティアを登録済みのカテゴリーでのみ申請できる。申請された時点で審査が確定する */
 function PromotionForm({ data, onDone }: { data: MyApplications; onDone: () => Promise<void> }) {
   const { profile, registered } = data
   const [mode, setMode] = useState<ModeId | ''>('')
-  const [method, setMethod] = useState<'server' | 'video' | ''>('')
   const [files, setFiles] = useState<File[]>([])
   const [links, setLinks] = useState('')
+  const [achievements, setAchievements] = useState('')
+  const [insufficient, setInsufficient] = useState(false)
+  const [objecting, setObjecting] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
 
   const owned = MODES.filter((m) => registered[m.id])
 
+  const send = async (objection?: { javaMcid?: string }) => {
+    await api('/api/promotion', {
+      body: {
+        mode,
+        links: parseLinks(links),
+        fileCount: files.length,
+        achievements,
+        ...(objection ? { objection: { javaMcid: objection.javaMcid || undefined } } : {}),
+      },
+    })
+    toast.success(objection ? '異議を送信しました' : '昇格試験を申請しました')
+    for (const f of files) {
+      try {
+        await uploadEvidence(f)
+      } catch (upErr) {
+        toast.error(`${f.name}: ${upErr instanceof Error ? upErr.message : '送信に失敗しました'}。申請画面からもう一度添付できます`)
+      }
+    }
+    await onDone()
+  }
+
   const submit = async (e: React.SyntheticEvent) => {
     e.preventDefault()
     setError('')
+    setInsufficient(false)
     setPending(true)
     try {
-      const linkList = method === 'video' ? parseLinks(links) : []
-      const fileList = method === 'video' ? files : []
-      await api('/api/promotion', { body: { mode, method, links: linkList, fileCount: fileList.length } })
-      toast.success('昇格試験を申請しました')
-      for (const f of fileList) {
-        try {
-          await uploadEvidence(f)
-        } catch (upErr) {
-          toast.error(`${f.name}: ${upErr instanceof Error ? upErr.message : '送信に失敗しました'}。申請画面からもう一度添付できます`)
-        }
-      }
-      await onDone()
+      await send()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '申請に失敗しました')
+      if (err instanceof ApiError && err.code === 'insufficient') setInsufficient(true)
+      else setError(err instanceof Error ? err.message : '申請に失敗しました')
     } finally {
       setPending(false)
     }
@@ -306,7 +454,7 @@ function PromotionForm({ data, onDone }: { data: MyApplications; onDone: () => P
           <li>昇格試験と書いていますが、登録したときよりパフォーマンスが落ちている場合は、降格することがあります。</li>
           <li>以前と同じパフォーマンスだった場合は、ティアが変動しないこともあります。</li>
           <li>ティアを登録しているカテゴリーでのみ申請できます。</li>
-          <li>申請した時点で試験の開始が確定します（運営側で拒否することはできません）。</li>
+          <li>申請した時点で審査が確定します（運営側で拒否することはできません）。</li>
         </ul>
       </div>
 
@@ -338,57 +486,32 @@ function PromotionForm({ data, onDone }: { data: MyApplications; onDone: () => P
             </div>
           </fieldset>
 
-          <fieldset className="grid gap-2">
-            <legend className="mb-1 text-sm font-medium">試験の方法</legend>
-            <label className="flex items-start gap-2">
-              <input type="radio" name="method" checked={method === 'server'} onChange={() => setMethod('server')} />
-              <span>
-                テスト用サーバー（{TEST_SERVER.address} / {TEST_SERVER.port}）で審査員と戦う
-                <span className="block text-xs text-muted-foreground">
-                  サーバーでプレイしたあと、試合結果に応じてティアが変動します。
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2">
-              <input type="radio" name="method" checked={method === 'video'} onChange={() => setMethod('video')} />
-              <span>
-                事前のPvPプレイ動画を貼り付ける
-                <span className="block text-xs text-muted-foreground">動画を審査員が確認して判断します。</span>
-              </span>
-            </label>
-          </fieldset>
+          <EvidenceFields
+            files={files}
+            onFiles={setFiles}
+            links={links}
+            onLinks={setLinks}
+            achievements={achievements}
+            onAchievements={setAchievements}
+          />
 
-          {method === 'video' && (
-            <fieldset className="grid gap-3 rounded-lg border p-4">
-              <legend className="px-1 text-sm font-medium">PvPプレイ動画</legend>
-              <p className="text-sm font-medium text-amber-400">
-                ※捏造・盗用はやめてください。本人のプレイ動画のみを許可します
-              </p>
-              <FilePicker files={files} onChange={setFiles} />
-              <div className="grid gap-2">
-                <Label htmlFor="promo-links">動画リンク（1行に1つ、最大{EVIDENCE_MAX_LINKS}つ）</Label>
-                <Textarea id="promo-links" value={links} rows={3} onChange={(e) => setLinks(e.target.value)} />
-              </div>
-              <p className="text-xs text-muted-foreground">リンクかファイルのどちらか1つ以上が必要です。</p>
-            </fieldset>
-          )}
-
+          {insufficient && <InsufficientNotice onObjection={() => setObjecting(true)} />}
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}
-          <Button
-            type="submit"
-            disabled={
-              pending ||
-              !mode ||
-              !method ||
-              (method === 'video' && files.length === 0 && parseLinks(links).length === 0)
-            }
-          >
+          <Button type="submit" disabled={pending || !mode}>
             {pending ? '送信中…' : '昇格試験を申請する'}
           </Button>
+          <ObjectionDialog
+            open={objecting}
+            onClose={() => setObjecting(false)}
+            onSend={async (javaMcid) => {
+              await send({ javaMcid })
+              setObjecting(false)
+            }}
+          />
         </form>
       )}
     </div>
@@ -396,73 +519,47 @@ function PromotionForm({ data, onDone }: { data: MyApplications; onDone: () => P
 }
 
 function ApplicationStatus({ app, onChange }: { app: MyApplication; onChange: () => Promise<void> }) {
-  const lastAppeal = app.appeals[app.appeals.length - 1]
   const isPromo = app.kind === 'promotion'
   return (
-    <div className="grid gap-6">
-      <section className="grid gap-3 rounded-xl border bg-card p-6" aria-labelledby="app-title">
-        <div className="flex items-center justify-between gap-2">
-          <h2 id="app-title" className="text-lg font-bold">
-            {isPromo ? '昇格試験' : 'ティア申請'}（進行中）
-          </h2>
-          <Badge variant={app.status === 'interrupted' ? 'destructive' : 'secondary'}>
-            {isPromo ? '試験中' : STATUS_LABEL[app.status]}
-          </Badge>
+    <section className="grid gap-3 rounded-xl border bg-card p-6" aria-labelledby="app-title">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="app-title" className="text-lg font-bold">
+          {isPromo ? '昇格試験' : 'ティア申請'}（{app.via === 'objection' ? '異議申し立て・' : ''}審査中）
+        </h2>
+        <Badge variant="secondary">審査中</Badge>
+      </div>
+      <dl className="grid grid-cols-[7rem_1fr] gap-y-1 text-sm">
+        <dt className="text-muted-foreground">MCID</dt>
+        <dd>{app.mcid}</dd>
+        <dt className="text-muted-foreground">地域</dt>
+        <dd>{app.region}</dd>
+        <dt className="text-muted-foreground">カテゴリー</dt>
+        <dd>{app.modes.map(modeName).join('・') || '—'}</dd>
+        {app.javaMcid && (
+          <>
+            <dt className="text-muted-foreground">Java MCID</dt>
+            <dd>{app.javaMcid}</dd>
+          </>
+        )}
+        <dt className="text-muted-foreground">申請日時</dt>
+        <dd>{fmtDate(app.createdAt)}</dd>
+      </dl>
+
+      {app.achievements && (
+        <div className="grid gap-1 text-sm">
+          <span className="text-muted-foreground">記入した実績</span>
+          <p className="whitespace-pre-wrap">{app.achievements}</p>
         </div>
-        <dl className="grid grid-cols-[7rem_1fr] gap-y-1 text-sm">
-          <dt className="text-muted-foreground">MCID</dt>
-          <dd>{app.mcid}</dd>
-          <dt className="text-muted-foreground">地域</dt>
-          <dd>{app.region}</dd>
-          <dt className="text-muted-foreground">カテゴリー</dt>
-          <dd>{app.modes.map(modeName).join('・') || '—'}</dd>
-          {isPromo && (
-            <>
-              <dt className="text-muted-foreground">試験の方法</dt>
-              <dd>{app.method === 'server' ? 'テスト用サーバーで審査員と対戦' : 'プレイ動画の審査'}</dd>
-            </>
-          )}
-          <dt className="text-muted-foreground">申請日時</dt>
-          <dd>{fmtDate(app.createdAt)}</dd>
-        </dl>
-
-        <EvidenceSummary files={app.evidence ?? []} links={app.links ?? []} />
-        {app.status !== 'done' && <AddEvidence current={(app.evidence ?? []).length} onDone={onChange} />}
-
-        {app.status === 'pending' && (
-          <p className="text-sm">運営がテストを開始するまでお待ちください。結果は右上の通知でお知らせします。</p>
-        )}
-        {app.status === 'testing' && isPromo && app.method === 'server' && (
-          <p className="text-sm">
-            テスト用サーバー（統合版）に参加して審査員と対戦してください: <strong>{TEST_SERVER.address}</strong> / ポート{' '}
-            <strong>{TEST_SERVER.port}</strong>
-          </p>
-        )}
-        {app.status === 'testing' && isPromo && app.method === 'video' && (
-          <p className="text-sm">提出されたプレイ動画を審査員が確認しています。結果は通知でお知らせします。</p>
-        )}
-        {app.status === 'testing' && !isPromo && app.testType === 'server' && (
-          <p className="text-sm">
-            テスト用サーバー（統合版）に参加してください: <strong>{TEST_SERVER.address}</strong> / ポート{' '}
-            <strong>{TEST_SERVER.port}</strong>
-          </p>
-        )}
-        {app.status === 'testing' && !isPromo && app.testType === 'skip' && (
-          <p className="text-sm">テストは免除されました。ティアは運営が直接振り分けます。</p>
-        )}
-        {app.status === 'interrupted' && (
-          <p className="text-sm">
-            <strong>テストを受け付けられませんでした。</strong>
-            <br />
-            理由：{app.interruptReason}
-          </p>
-        )}
-      </section>
-
-      {app.status === 'interrupted' && (
-        <AppealSection app={app} lastAppealPending={lastAppeal?.status === 'pending'} onChange={onChange} />
       )}
-    </div>
+      <EvidenceSummary files={app.evidence ?? []} links={app.links ?? []} />
+      <AddEvidence current={(app.evidence ?? []).length} onDone={onChange} />
+
+      <p className="text-sm">
+        {app.via === 'objection'
+          ? 'モデレーターが、あなたのプレイヤー情報を参考に審査しています。結果は右上の通知でお知らせします。'
+          : '審査員が提出内容を確認しています。結果は右上の通知でお知らせします。'}
+      </p>
+    </section>
   )
 }
 
@@ -481,7 +578,7 @@ function History({ items }: { items: Application[] }) {
             </p>
             {a.result && (
               <p>
-                {{ register: '登録', promote: '昇格', keep: '変動なし', demote: '降格' }[a.result.outcome]}
+                {{ register: '登録', promote: '昇格', keep: '変動なし', demote: '降格', reject: '棄却' }[a.result.outcome]}
                 {a.result.changes.length > 0 && `：${changesText(a.result.changes)}`}
               </p>
             )}
@@ -489,70 +586,6 @@ function History({ items }: { items: Application[] }) {
           </li>
         ))}
       </ul>
-    </section>
-  )
-}
-
-function AppealSection({
-  app,
-  lastAppealPending,
-  onChange,
-}: {
-  app: MyApplication
-  lastAppealPending: boolean
-  onChange: () => Promise<void>
-}) {
-  const [message, setMessage] = useState('')
-  const [pending, setPending] = useState(false)
-
-  const submit = async (e: React.SyntheticEvent) => {
-    e.preventDefault()
-    setPending(true)
-    try {
-      await api('/api/appeal', { body: { message } })
-      toast.success('異議申し立てを送信しました')
-      setMessage('')
-      await onChange()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '送信に失敗しました')
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return (
-    <section className="grid gap-4 rounded-xl border bg-card p-6" aria-labelledby="appeal-title">
-      <h2 id="appeal-title" className="text-lg font-bold">
-        異議申し立て
-      </h2>
-
-      {app.appeals.length > 0 && (
-        <ul className="grid gap-3 text-sm">
-          {app.appeals.map((a) => (
-            <li key={a.createdAt} className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground">
-                {fmtDate(a.createdAt)} ・ {a.status === 'pending' ? '審査中' : a.status === 'accepted' ? '受理' : '拒否'}
-              </p>
-              <p className="whitespace-pre-wrap">{a.message}</p>
-              {a.reply && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">運営の回答：{a.reply}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {app.canAppeal ? (
-        <form onSubmit={(e) => void submit(e)} className="grid gap-3">
-          <Label htmlFor="appeal">異議申し立ての内容</Label>
-          <Textarea id="appeal" value={message} maxLength={1000} required onChange={(e) => setMessage(e.target.value)} />
-          <Button type="submit" disabled={pending || !message.trim()} className="justify-self-end">
-            送信
-          </Button>
-        </form>
-      ) : lastAppealPending ? (
-        <p className="text-sm text-muted-foreground">異議申し立てを審査中です。結果は通知でお知らせします。</p>
-      ) : (
-        <p className="text-sm text-muted-foreground">これ以上、異議申し立てはできません。</p>
-      )}
     </section>
   )
 }
