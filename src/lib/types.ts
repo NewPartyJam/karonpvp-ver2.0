@@ -2,7 +2,7 @@
 
 import type { ModeId, TierCode } from '@/data/rankings'
 
-export const REGIONS = ['NA', 'AS', 'EU'] as const
+export const REGIONS = ['NA', 'AS', 'EU', 'JP'] as const
 export type Region = (typeof REGIONS)[number]
 
 /** テスト用サーバー（統合版） */
