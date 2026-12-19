@@ -420,3 +420,44 @@ body {
   .hg-podium .hg-avatar { left: 54px; width: 34px; height: 34px; }
   .hg-board-title h1 { font-size: 18px; line-height: 25px; }
 }
+
+/* ---- ロゴ・地域バッジ ---- */
+.hg-brand .hg-logo { width: auto; height: 28px; }
+.hg-footer-brand .hg-logo { height: 24px; }
+.hg-region.AU { background: #2c1f55; color: #b99cff; }
+.hg-region.SA { background: #4a2f14; color: #ffb35c; }
+.hg-region.ME { background: #3f3a12; color: #e8dc5a; }
+.hg-region.AF { background: #123a36; color: #5fe0cf; }
+.hg-region.JP { background: #1f3156; color: #7db1ff; }
+
+/* ---- プレイヤープロフィール ---- */
+.hg-profile-hero { display: grid; justify-items: center; gap: 6px; text-align: center; }
+.hg-profile-avatar {
+  display: grid; place-items: center; width: 104px; height: 104px; border: 3px solid var(--hg-gold); border-radius: 50%;
+  background: #1a2540; overflow: hidden;
+}
+.hg-profile-avatar .hg-avatar { width: 76px; height: 76px; border-radius: 4px; filter: none; }
+.hg-profile-hero h2 { margin: 6px 0 0; padding-right: 0 !important; font-size: 24px; font-weight: 800; }
+.hg-profile-title {
+  display: inline-flex; align-items: center; gap: 8px; margin: 2px 0 0 !important; padding: 5px 16px 5px 10px; border-radius: 999px;
+  background: #3f3a2a; color: #ffe27a !important; font-size: 15px !important; font-weight: 700;
+}
+.hg-profile-title .hg-emblem { width: 26px; height: 26px; }
+.hg-profile-region { display: inline-flex; align-items: center; gap: 8px; margin: 0 !important; color: #8896ac !important; font-size: 14px !important; }
+.hg-profile-facts { display: grid; gap: 4px; margin: 6px 0 0; font-size: 14px; }
+.hg-profile-facts div { display: flex; justify-content: center; gap: 8px; }
+.hg-profile-facts dt { color: #8896ac; }
+.hg-profile-facts dd { margin: 0; color: #e6edf7; font-weight: 600; }
+.hg-profile-h { margin: 22px 0 8px; color: #9aa7bd; font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+.hg-profile-position {
+  display: flex; align-items: center; gap: 12px; padding: 4px 14px 4px 0; border: 2px solid var(--hg-border); border-radius: 14px;
+  background: var(--hg-row); overflow: hidden;
+}
+.hg-profile-rank {
+  display: grid; place-items: center; width: 72px; align-self: stretch; padding-right: 10px; background: #e8b43c; color: #fff;
+  font-size: 26px; font-weight: 900; font-style: italic; clip-path: polygon(0 0, 100% 0, 82% 100%, 0 100%);
+}
+.hg-profile-pos-label { display: inline-flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 800; }
+.hg-profile-pos-label svg { width: 20px; height: 20px; color: var(--hg-gold); }
+.hg-profile-pos-points { margin-left: auto; color: #9aa7bd; font-size: 13px; }
+.hg-profile-chips { display: flex; flex-wrap: wrap; gap: 10px 8px; padding: 10px; border: 2px solid var(--hg-border); border-radius: 14px; background: var(--hg-row); }
