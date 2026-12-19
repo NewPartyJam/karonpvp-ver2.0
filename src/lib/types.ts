@@ -1,9 +1,30 @@
 // サーバー・クライアント共有の型と定数（サーバー専用の import は置かないこと）
 
-import type { ModeId, TierCode } from '@/data/rankings'
+import { REGION_CODES, type ModeId, type RegionCode, type TierCode } from '@/data/rankings'
 
-export const REGIONS = ['NA', 'AS', 'EU', 'JP'] as const
-export type Region = (typeof REGIONS)[number]
+export const REGIONS = REGION_CODES
+export type Region = RegionCode
+
+export const REGION_NAMES: Record<Region, string> = {
+  NA: '北米',
+  EU: 'ヨーロッパ',
+  AS: 'アジア',
+  AU: 'オセアニア',
+  SA: '南米',
+  ME: '中東',
+  AF: 'アフリカ',
+}
+
+/** ティア更新履歴の1件 */
+export type HistoryKind = 'new' | 'promote' | 'demote' | 'keep' | 'admin'
+export type HistoryEvent = {
+  id: string
+  at: string
+  mode: ModeId
+  from: TierCode | null
+  to: TierCode | null
+  kind: HistoryKind
+}
 
 /** テスト用サーバー（統合版） */
 export const TEST_SERVER = { address: 'jpfdpvp.aternos.me', port: 19132 } as const
