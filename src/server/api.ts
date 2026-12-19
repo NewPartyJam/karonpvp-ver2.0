@@ -17,8 +17,6 @@ import {
   EVIDENCE_MAX_LINKS,
   EVIDENCE_TYPES,
   REGIONS,
-  TEST_SERVER,
-  type Appeal,
   type Application,
   type AdminApplication,
   type Me,
@@ -52,9 +50,11 @@ import { del, get, getBlob, list, newId, put, putBlob } from './store'
 
 class HttpError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -65,7 +65,7 @@ function json(data: unknown, status = 200, headers?: HeadersInit): Response {
 }
 
 function adminIds(): string[] {
-  return (process.env.ADMIN_DISCORD_IDS ?? '1373196654592659553')
+  return (process.env.ADMIN_DISCORD_IDS ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
@@ -167,6 +167,82 @@ async function lookupSkin(name: string): Promise<string | null> {
   }
 }
 
+/** Java Edition の MCID 照合（Mojang API）。404 / 400 = 存在しない、それ以外の失敗は unknown */
+async function checkJavaMcid(name: string): Promise<McidCheck> {
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) return 'not_found'
+  try {
+    const res = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`, {
+      signal: AbortSignal.timeout(6000),
+    })
+    if (res.status === 404 || res.status === 204 || res.status === 400) return 'not_found'
+    if (!res.ok) return 'unknown'
+    const data = (await res.json()) as { id?: string }
+    return data.id ? 'exists' : 'not_found'
+  } catch {
+    return 'unknown'
+  }
+}
+
+const INSUFFICIENT_MESSAGE =
+  '情報が不足しているため、申請を受け付けられませんでした。play.karon.jpからかろEarthのサーバーに参加して、名を広めるか、PvPプレイ動画を作成してください。'
+
+/** 動画・実績が1つも無いときは申請を受け付けない（異議申し立てを除く）。異議の場合は Java MCID も確認する */
+async function reviewInfo(b: {
+  links: string[]
+  fileCount: number
+  achievements: string
+  objection?: { javaMcid?: string }
+}): Promise<{ via: 'normal' | 'objection'; javaMcid?: string }> {
+  if (!b.objection) {
+    if (b.links.length === 0 && b.fileCount === 0 && b.achievements.length === 0) {
+      throw new HttpError(422, INSUFFICIENT_MESSAGE, 'insufficient')
+    }
+    return { via: 'normal' }
+  }
+  const java = b.objection.javaMcid?.trim()
+  if (!java) return { via: 'objection' }
+  if ((await checkJavaMcid(java)) === 'not_found') {
+    throw new HttpError(
+      422,
+      'Java EditionのMCIDが見つかりませんでした。綴りをご確認いただくか、この項目を空欄にして送信してください',
+      'java_not_found',
+    )
+  }
+  return { via: 'objection', javaMcid: java }
+}
+
+const reviewFields = {
+  links: z.array(linkSchema).max(EVIDENCE_MAX_LINKS, `動画リンクは${EVIDENCE_MAX_LINKS}個までです`).default([]),
+  fileCount: z.number().int().min(0).max(EVIDENCE_MAX_FILES).default(0),
+  achievements: z.string().trim().max(2000, '実績は2000文字以内で入力してください').default(''),
+  objection: z.object({ javaMcid: z.string().trim().max(16).optional() }).optional(),
+}
+
+/** 運営へのDM。異議申し立てには BE MCID・Discord ID・Java MCID・現在のティアを含める */
+function adminSummary(app: Application, discordId: string, have: TierMap, unverified: boolean): string {
+  const kind = app.kind === 'promotion' ? '昇格試験' : '新規ティア申請'
+  const lines =
+    app.via === 'objection'
+      ? [
+          `⚖️ 異議申し立て（情報不足）— ${kind}`,
+          `BE MCID: ${app.mcid} / 地域: ${app.region}`,
+          `Discord: ${app.discordName}（ID: ${discordId}）`,
+          `Java MCID: ${app.javaMcid ?? '未記入'}`,
+          `カテゴリー: ${app.modes.map(modeName).join('・')}`,
+          `現在のティア: ${formatTiers(have)}`,
+        ]
+      : [
+          `${app.kind === 'promotion' ? '⬆️' : '📝'} ${kind}（要審査）`,
+          `MCID: ${app.mcid} / 地域: ${app.region}`,
+          `カテゴリー: ${app.modes.map(modeName).join('・')}`,
+          `Discord: ${app.discordName}（ID: ${discordId}）`,
+          `現在のティア: ${formatTiers(have)}`,
+          `提出: 動画リンク${app.links.length}件 / 実績${app.achievements ? 'あり' : 'なし'}（ファイルは申請後に届く場合があります）`,
+        ]
+  if (unverified) lines.push('⚠️ MCIDを自動照合できませんでした。確認してください')
+  return lines.join('\n')
+}
+
 // ---------- 通知 ----------
 async function notify(
   userId: string,
@@ -246,7 +322,7 @@ type UserRec = {
 
 /** 古い形式の申請データにも既定値を補う */
 function fixApp(a: Application): Application {
-  return { kind: 'tier', modes: [], method: null, tiersAtSubmit: {}, evidence: [], links: [], ...a }
+  return { kind: 'tier', modes: [], method: null, tiersAtSubmit: {}, evidence: [], links: [], via: 'normal', achievements: '', ...a }
 }
 
 async function listApps(): Promise<Application[]> {
@@ -284,14 +360,6 @@ async function saveApp(app: Application): Promise<void> {
   await put('apps', app.id, app)
 }
 
-function canAppeal(app: Application): boolean {
-  return (
-    app.status === 'interrupted' &&
-    app.appealsRejected < 2 &&
-    !app.appeals.some((a) => a.status === 'pending')
-  )
-}
-
 // ---------- ルーティング補助 ----------
 function match(path: string[], pattern: string): Record<string, string> | null {
   const p = pattern.split('/')
@@ -315,7 +383,7 @@ export async function handleApi(request: Request): Promise<Response> {
   try {
     return await route(request)
   } catch (e) {
-    if (e instanceof HttpError) return json({ error: e.message }, e.status)
+    if (e instanceof HttpError) return json({ error: e.message, code: e.code }, e.status)
     console.error(e)
     return json({ error: 'サーバーエラーが発生しました' }, 500)
   }
@@ -456,7 +524,7 @@ async function route(request: Request): Promise<Response> {
         list<SupportThread>('support'),
       ])
       adminPending =
-        apps.filter((a) => a.status === 'pending' || a.status === 'testing' || a.appeals.some((x) => x.status === 'pending')).length +
+        apps.filter((a) => a.status !== 'done').length +
         threads.filter((t) => t.needsReply).length
     }
     return json({
@@ -506,6 +574,11 @@ async function route(request: Request): Promise<Response> {
 
   // ----- MCID 照合 -----
   if (is('GET', 'verify')) {
+    if (url.searchParams.get('edition') === 'java') {
+      const name = (url.searchParams.get('mcid') ?? '').trim()
+      const result = await checkJavaMcid(name)
+      return json({ result, message: result === 'not_found' ? 'Java EditionのMCIDが見つかりませんでした' : undefined })
+    }
     const parsed = mcidSchema.safeParse(url.searchParams.get('mcid'))
     if (!parsed.success) return json({ result: 'not_found', message: parsed.error.issues[0]?.message })
     return json({ result: await checkMcid(parsed.data as string) })
@@ -520,12 +593,13 @@ async function route(request: Request): Promise<Response> {
     return json({
       profile: rec?.mcid && rec.region ? { mcid: rec.mcid, region: rec.region } : null,
       registered,
-      active: active ? { ...active, canAppeal: canAppeal(active) } : null,
+      active: active ?? null,
       history: apps.filter((a) => a.status === 'done').slice(0, 10),
     } satisfies MyApplications)
   }
 
   // 新規ティア申請（カテゴリーは複数選択可。登録済みのカテゴリーは申請できない）
+  // 審査はプレイ動画（またはキルログ等）と実績の記述で行う。どちらも無い場合は受け付けず、異議申し立てへ誘導する
   if (is('POST', 'apply')) {
     const body = await readBody(
       request,
@@ -535,7 +609,7 @@ async function route(request: Request): Promise<Response> {
         modes: z
           .array(z.enum(MODE_IDS), { error: 'カテゴリーを選択してください' })
           .min(1, 'カテゴリーを1つ以上選択してください'),
-        links: z.array(linkSchema).max(EVIDENCE_MAX_LINKS, `動画リンクは${EVIDENCE_MAX_LINKS}個までです`).default([]),
+        ...reviewFields,
       }),
     )
     const modes = [...new Set(body.modes)]
@@ -575,6 +649,7 @@ async function route(request: Request): Promise<Response> {
       )
     }
 
+    const review = await reviewInfo(body)
     const app: Application = {
       id: newId(),
       kind: 'tier',
@@ -590,6 +665,9 @@ async function route(request: Request): Promise<Response> {
       testType: null,
       evidence: [],
       links: body.links,
+      achievements: body.achievements,
+      via: review.via,
+      javaMcid: review.javaMcid,
       appeals: [],
       appealsRejected: 0,
       createdAt: now(),
@@ -601,27 +679,32 @@ async function route(request: Request): Promise<Response> {
       await put('mcids', norm(mcid), { userId: user.id })
     }
     const names = modes.map(modeName).join('・')
-    await notify(user.id, {
-      title: 'ティア申請を受け付けました',
-      body: `MCID: ${mcid} / 地域: ${region}\nカテゴリー: ${names}\n運営がテストを開始するまでお待ちください。`,
-      from: 'システム',
-    })
-    await adminEvent(
-      request,
-      `📝 新しいティア申請${body.links.length ? '（動画リンクあり）' : ''}\nMCID: ${mcid} / 地域: ${region}\nカテゴリー: ${names}\nDiscord: ${user.name}${check === 'unknown' ? '\n⚠️ MCIDを自動照合できませんでした。確認してください' : ''}`,
+    await notify(
+      user.id,
+      review.via === 'objection'
+        ? {
+            title: '異議申し立てを受け付けました',
+            body: `カテゴリー: ${names}\nモデレーターが、あなたのプレイヤー情報を参考に知名度に基づいた強さを審査します。結果は通知でお知らせします。`,
+            from: 'システム',
+          }
+        : {
+            title: 'ティア申請を受け付けました',
+            body: `MCID: ${mcid} / 地域: ${region}\nカテゴリー: ${names}\n審査員が提出内容（プレイ動画・実績）を確認します。結果は通知でお知らせします。`,
+            from: 'システム',
+          },
     )
-    return json({ application: { ...app, canAppeal: false } satisfies MyApplication }, 201)
+    await adminEvent(request, adminSummary(app, user.id, have, check === 'unknown'))
+    return json({ application: app satisfies MyApplication }, 201)
   }
 
-  // 昇格試験: ティアを登録済みのカテゴリーのみ。申請された時点で試験開始が確定する
+  // 昇格試験: ティアを登録済みのカテゴリーでのみ申請できる。申請された時点で審査が確定し、運営は拒否できない
+  // （情報不足からの異議申し立ての場合のみ、運営が棄却できる）
   if (is('POST', 'promotion')) {
     const body = await readBody(
       request,
       z.object({
         mode: z.enum(MODE_IDS, { error: 'カテゴリーを選択してください' }),
-        method: z.enum(['server', 'video'], { error: '試験の方法を選択してください' }),
-        links: z.array(linkSchema).max(EVIDENCE_MAX_LINKS, `動画リンクは${EVIDENCE_MAX_LINKS}個までです`).default([]),
-        fileCount: z.number().int().min(0).max(EVIDENCE_MAX_FILES).default(0),
+        ...reviewFields,
       }),
     )
     const rec = await get<UserRec>('users', user.id)
@@ -635,25 +718,26 @@ async function route(request: Request): Promise<Response> {
     if (!have[body.mode]) {
       throw new HttpError(403, `${modeName(body.mode)}のティアが登録されていないため、昇格試験は受けられません`)
     }
-    if (body.method === 'video' && body.links.length === 0 && body.fileCount === 0) {
-      throw new HttpError(400, 'プレイ動画のリンクを入力するか、ファイルを添付してください')
-    }
 
+    const review = await reviewInfo(body)
     const app: Application = {
       id: newId(),
       kind: 'promotion',
       modes: [body.mode],
-      method: body.method,
+      method: null,
       tiersAtSubmit: have,
       userId: user.id,
       discordName: user.name,
       mcid: rec.mcid,
       region: rec.region,
       verified: 'exists',
-      status: 'testing', // 運営は拒否できない。申請 = 試験開始
+      status: 'pending',
       testType: null,
       evidence: [],
       links: body.links,
+      achievements: body.achievements,
+      via: review.via,
+      javaMcid: review.javaMcid,
       appeals: [],
       appealsRejected: 0,
       createdAt: now(),
@@ -662,33 +746,20 @@ async function route(request: Request): Promise<Response> {
     await put('apps', app.id, app)
     await notify(
       user.id,
-      body.method === 'server'
+      review.via === 'objection'
         ? {
-            title: '昇格試験を開始します',
-            body: `対象: ${modeName(body.mode)}\nテスト用サーバー（統合版）で審査員と対戦します。\nアドレス: ${TEST_SERVER.address}\nポート: ${TEST_SERVER.port}\n結果に応じてティアが変動します。`,
+            title: '異議申し立てを受け付けました',
+            body: `対象: ${modeName(body.mode)}\nモデレーターが、あなたのプレイヤー情報を参考に知名度に基づいた強さを審査します。結果は通知でお知らせします。`,
             from: 'システム',
           }
         : {
             title: '昇格試験を受け付けました',
-            body: `対象: ${modeName(body.mode)}\n提出されたプレイ動画を審査員が確認します。結果に応じてティアが変動します。`,
+            body: `対象: ${modeName(body.mode)}\n審査員が提出内容（プレイ動画・実績）を確認します。結果に応じてティアが変動します。`,
             from: 'システム',
           },
     )
-    await adminEvent(
-      request,
-      `⬆️ 昇格試験の申請（試験開始確定）\nMCID: ${rec.mcid} / ${rec.region}\n対象: ${modeName(body.mode)}（現在 ${have[body.mode]}）\n方法: ${body.method === 'server' ? 'jpfdpvp で審査員と対戦' : 'プレイ動画'}\n現在のティア: ${formatTiers(have)}\nDiscord: ${user.name}`,
-    )
-    return json({ application: { ...app, canAppeal: false } satisfies MyApplication }, 201)
-  }
-
-  if (is('POST', 'appeal')) {
-    const { message } = await readBody(request, z.object({ message: text(1000, '異議申し立ての内容') }))
-    const app = (await userApps(user.id))[0]
-    if (!app || !canAppeal(app)) throw new HttpError(403, '現在、異議申し立てはできません')
-    app.appeals.push({ message, createdAt: now(), status: 'pending' })
-    await saveApp(app)
-    await adminEvent(request, `⚖️ 異議申し立て\nMCID: ${app.mcid} / ${app.discordName}\n${message.slice(0, 300)}`)
-    return json({ ok: true })
+    await adminEvent(request, adminSummary(app, user.id, have, false))
+    return json({ application: app satisfies MyApplication }, 201)
   }
 
   // ----- 通知 -----
@@ -779,47 +850,7 @@ async function route(request: Request): Promise<Response> {
       })
     }
 
-    p = is('POST', 'admin/applications/:id/start')
-    if (p) {
-      const { type } = await readBody(request, z.object({ type: z.enum(['skip', 'server']) }))
-      const app = await needApp(p.id)
-      if (app.kind !== 'tier' || app.status !== 'pending') {
-        throw new HttpError(409, 'この申請はテストを開始できる状態ではありません')
-      }
-      app.status = 'testing'
-      app.testType = type
-      await saveApp(app)
-      await notify(
-        app.userId,
-        type === 'skip'
-          ? {
-              title: 'テストが免除されました（飛び級）',
-              body: '運営の判断により、テストなしでティアを振り分けます。ティアが決まり次第ランキングに反映されます。',
-            }
-          : {
-              title: 'テストを開始します',
-              body: `テスト用サーバーに参加してください。\nアドレス: ${TEST_SERVER.address}\nポート: ${TEST_SERVER.port}\n（統合版）`,
-            },
-      )
-      return json({ ok: true })
-    }
-
-    p = is('POST', 'admin/applications/:id/interrupt')
-    if (p) {
-      const { reason } = await readBody(request, z.object({ reason: text(1000, '理由') }))
-      const app = await needApp(p.id)
-      if (app.kind !== 'tier') throw new HttpError(409, '昇格試験は中断できません')
-      if (app.status !== 'pending' && app.status !== 'testing') {
-        throw new HttpError(409, 'この申請は中断できる状態ではありません')
-      }
-      app.status = 'interrupted'
-      app.interruptReason = reason
-      await saveApp(app)
-      await notify(app.userId, { title: 'テストを受け付けられませんでした', body: `理由：${reason}` })
-      return json({ ok: true })
-    }
-
-    // 新規ティア申請の完了: テスト結果のティアをカテゴリーごとに登録する
+    // 新規ティア申請の受理: 登録するカテゴリーとティアを選んで適用する
     p = is('POST', 'admin/applications/:id/register')
     if (p) {
       const { entries } = await readBody(
@@ -831,8 +862,8 @@ async function route(request: Request): Promise<Response> {
         }),
       )
       const app = await needApp(p.id)
-      if (app.kind !== 'tier' || app.status !== 'testing') {
-        throw new HttpError(409, 'テスト中の新規ティア申請のみ登録できます')
+      if (app.kind !== 'tier' || app.status === 'done') {
+        throw new HttpError(409, '審査待ちの新規ティア申請のみ受理できます')
       }
       const seen = new Set<ModeId>()
       for (const e of entries) {
@@ -848,9 +879,36 @@ async function route(request: Request): Promise<Response> {
       app.status = 'done'
       app.result = { outcome: 'register', changes }
       await saveApp(app)
+      await notify(
+        app.userId,
+        app.via === 'objection'
+          ? {
+              title: '異議申し立てが認められました',
+              body: `審査の結果、ティアが登録されました。\n${formatChanges(changes)}\nランキングに反映されます。`,
+            }
+          : {
+              title: 'ティアが登録されました',
+              body: `${formatChanges(changes)}\nランキングに反映されます。`,
+            },
+      )
+      return json({ ok: true })
+    }
+
+    // 棄却: 審査に必要な要素を確認できなかった場合（昇格試験は異議申し立てのみ棄却できる）
+    p = is('POST', 'admin/applications/:id/reject')
+    if (p) {
+      const { note } = await readBody(request, z.object({ note: z.string().trim().max(1000).default('') }))
+      const app = await needApp(p.id)
+      if (app.status === 'done') throw new HttpError(409, 'この申請はすでに完了しています')
+      if (app.kind === 'promotion' && app.via !== 'objection') {
+        throw new HttpError(409, '昇格試験は棄却できません（昇格・降格・変動なしから選んでください）')
+      }
+      app.status = 'done'
+      app.result = { outcome: 'reject', reason: note || undefined, changes: [] }
+      await saveApp(app)
       await notify(app.userId, {
-        title: 'ティアが登録されました',
-        body: `${formatChanges(changes)}\nランキングに反映されます。`,
+        title: app.via === 'objection' ? '異議申し立てが棄却されました' : 'ティア申請を受け付けられませんでした',
+        body: `十分な要素が確認できなかったため、今回は受け付けられませんでした。${note ? `\n備考：${note}` : ''}\n結果に不満がある場合は、サポートメニューから運営に問い合わせてください。`,
       })
       return json({ ok: true })
     }
@@ -868,8 +926,8 @@ async function route(request: Request): Promise<Response> {
         }),
       )
       const app = await needApp(p.id)
-      if (app.kind !== 'promotion' || app.status !== 'testing') {
-        throw new HttpError(409, '試験中の昇格試験のみ結果を入力できます')
+      if (app.kind !== 'promotion' || app.status === 'done') {
+        throw new HttpError(409, '審査待ちの昇格試験のみ結果を入力できます')
       }
       let changes: TierChange[] = []
       if (body.outcome !== 'keep') {
@@ -899,9 +957,10 @@ async function route(request: Request): Promise<Response> {
       app.result = { outcome: body.outcome, reason: body.reason, changes }
       await saveApp(app)
       const label = { promote: '昇格', keep: '変動なし', demote: '降格' }[body.outcome]
+      // 異議申し立てからの審査では、棄却以外のすべての通知で「異議が認められた」ことを伝える
       await notify(app.userId, {
-        title: `昇格試験の結果：${label}`,
-        body: `理由：${body.reason}${changes.length ? `\n${formatChanges(changes)}` : ''}`,
+        title: app.via === 'objection' ? `異議申し立てが認められました（${label}）` : `昇格試験の結果：${label}`,
+        body: `${app.via === 'objection' ? '異議申し立てが認められ、審査を行いました。\n' : ''}理由：${body.reason}${changes.length ? `\n${formatChanges(changes)}` : ''}`,
       })
       return json({ ok: true })
     }
@@ -947,35 +1006,6 @@ async function route(request: Request): Promise<Response> {
     if (is('POST', 'admin/players/remove')) {
       const { name } = await readBody(request, z.object({ name: z.string().trim().min(1).max(40) }))
       await removePlayer(name, PLAYER_INPUTS.some((p) => norm(p.name) === norm(name)))
-      return json({ ok: true })
-    }
-
-    p = is('POST', 'admin/applications/:id/appeal')
-    if (p) {
-      const { decision, reason } = await readBody(
-        request,
-        z.object({ decision: z.enum(['accept', 'reject']), reason: text(1000, '理由') }),
-      )
-      const app = await needApp(p.id)
-      const appeal: Appeal | undefined = app.appeals[app.appeals.length - 1]
-      if (!appeal || appeal.status !== 'pending') throw new HttpError(409, '審査待ちの異議申し立てがありません')
-      appeal.reply = reason
-      appeal.decidedAt = now()
-      if (decision === 'accept') {
-        appeal.status = 'accepted'
-        app.status = 'pending' // テスト待ちに戻す
-        app.interruptReason = undefined
-        await saveApp(app)
-        await notify(app.userId, { title: '異議申し立てを受理しました', body: `理由：${reason}\n運営がテストを再開します。` })
-      } else {
-        appeal.status = 'rejected'
-        app.appealsRejected += 1
-        await saveApp(app)
-        await notify(app.userId, {
-          title: '異議申し立てを拒否しました',
-          body: `理由：${reason}\n${app.appealsRejected >= 2 ? 'これ以上、異議申し立てはできません。' : '再度、異議申し立てを行うことができます。'}`,
-        })
-      }
       return json({ ok: true })
     }
 
