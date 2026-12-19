@@ -33,17 +33,3 @@ export function CategoryIcon({
     />
   )
 }
-
-/** サイトロゴ: KaroEarth */
-export function LogoMark({ size = 36 }: { size?: number }) {
-  return (
-    <img
-      src="/logo.WEBP"
-      alt="KaroEarth"
-      width={size}
-      height={size}
-      draggable={false}
-      style={{ objectFit: 'contain' }}
-    />
-  )
-}

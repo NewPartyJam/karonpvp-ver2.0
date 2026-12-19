@@ -2,8 +2,6 @@ import { Link } from '@tanstack/react-router'
 import { Headset, House, ShieldCheck, Swords, Trophy } from 'lucide-react'
 
 import { AuthNav } from '@/components/auth-nav'
-import { LogoMark } from '@/components/icons'
-import { SITE } from '@/data/rankings'
 import { useMe } from '@/lib/me'
 
 /** ティア申請・サポート・運営パネル共通の枠 */
@@ -12,12 +10,8 @@ export function PortalShell({ title, children }: { title: string; children: Reac
   return (
     <div className="hg">
       <header className="hg-wrap hg-masthead">
-        <Link to="/" className="hg-brand" aria-label={`${SITE.romaji} ランキング`}>
-          <LogoMark size={34} />
-          <span className="hg-brand-text">
-            <strong>{SITE.name}</strong>
-            <small>{SITE.romaji}</small>
-          </span>
+        <Link to="/" className="hg-brand" aria-label="KaroTiers ホーム">
+          <img className="hg-logo" src="/karotiers-logo.svg" alt="KaroTiers" width={156} height={27} />
         </Link>
         <nav className="hg-topnav" aria-label="メインナビゲーション">
           <Link to="/">

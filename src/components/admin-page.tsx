@@ -19,9 +19,10 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { MODES, TIER_CODES, type ModeId, type PlayerInput, type TierCode } from '@/data/rankings'
+import { TierHistory } from '@/components/tier-history'
 import { api, fmtDate } from '@/lib/api'
 import { useMe } from '@/lib/me'
-import type { AdminApplication, SupportThread, TierMap } from '@/lib/types'
+import { REGIONS, type AdminApplication, type SupportThread, type TierMap } from '@/lib/types'
 
 export function AdminPage() {
   const { me, loading, refresh } = useMe()
@@ -34,7 +35,9 @@ export function AdminPage() {
       ) : !me.isAdmin ? (
         <p role="alert">このページは運営のみ閲覧できます。</p>
       ) : (
-        <Tabs defaultValue="apps">
+        <>
+          <DmStatusCard />
+          <Tabs defaultValue="apps">
           <TabsList>
             <TabsTrigger value="apps">申請・昇格試験</TabsTrigger>
             <TabsTrigger value="players">選手データ</TabsTrigger>
@@ -53,9 +56,60 @@ export function AdminPage() {
           <TabsContent value="notify">
             <NotifyForm />
           </TabsContent>
-        </Tabs>
+          </Tabs>
+        </>
       )}
     </PortalShell>
+  )
+}
+
+type DmStatus = { ok: boolean; at: string; detail: string }
+
+/** 運営へのDiscord DM通知が動いているかを確認し、テスト送信できる */
+function DmStatusCard() {
+  const [status, setStatus] = useState<DmStatus | null | undefined>(undefined)
+  const [pending, setPending] = useState(false)
+
+  useEffect(() => {
+    api<{ status: DmStatus | null }>('/api/admin/dm-status')
+      .then((r) => setStatus(r.status))
+      .catch(() => setStatus(null))
+  }, [])
+
+  const test = async () => {
+    setPending(true)
+    try {
+      const r = await api<{ ok: boolean; status: DmStatus | null }>('/api/admin/test-dm', { method: 'POST' })
+      setStatus(r.status)
+      if (r.ok) toast.success('テストDMを送りました。Discordを確認してください')
+      else toast.error('DMを送れませんでした。詳細を確認してください')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '送信に失敗しました')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm" aria-label="Discord通知の状態">
+      <div className="grid gap-1">
+        <p className="font-semibold">Discord DM通知</p>
+        {status === undefined ? (
+          <p className="text-muted-foreground">確認中…</p>
+        ) : status === null ? (
+          <p className="text-muted-foreground">まだ送信の記録がありません。「テストDMを送る」で確認できます。</p>
+        ) : (
+          <p className={status.ok ? 'text-emerald-400' : 'text-destructive'}>
+            {status.ok ? '✓ ' : '✗ '}
+            {status.detail}
+            <span className="ml-2 text-xs text-muted-foreground">（{fmtDate(status.at)}）</span>
+          </p>
+        )}
+      </div>
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => void test()}>
+        {pending ? '送信中…' : 'テストDMを送る'}
+      </Button>
+    </section>
   )
 }
 
@@ -138,7 +192,18 @@ function EvidenceReview({ app }: { app: AdminApplication }) {
             {f.name} ・ {(f.size / 1024 / 1024).toFixed(1)}MB
           </span>
           {f.type.startsWith('video/') ? (
-            <video src={src(f.id)} controls preload="none" className="max-h-72 w-full rounded-md bg-black" />
+            <div className="grid gap-1">
+              <video
+                src={src(f.id)}
+                controls
+                playsInline
+                preload="metadata"
+                className="max-h-72 w-full rounded-md bg-black"
+              />
+              <a href={src(f.id)} target="_blank" rel="noopener noreferrer" className="text-xs text-primary underline">
+                再生できない場合は、新しいタブで開く
+              </a>
+            </div>
           ) : f.type.startsWith('image/') ? (
             <a href={src(f.id)} target="_blank" rel="noopener noreferrer">
               <img src={src(f.id)} alt={f.name} loading="lazy" className="max-h-72 rounded-md" />
@@ -652,6 +717,7 @@ function PlayersTab() {
   const [error, setError] = useState(false)
   const [editing, setEditing] = useState<PlayerRow | 'new' | null>(null)
   const [query, setQuery] = useState('')
+  const [historyOf, setHistoryOf] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -688,12 +754,26 @@ function PlayersTab() {
                 {MODES.filter((m) => p.tiers[m.id]).map((m) => `${m.name} ${p.tiers[m.id]!.tier}`).join(' / ') || 'ティアなし'}
               </span>
             </div>
-            <Button size="sm" variant="outline" onClick={() => setEditing(p)}>
-              編集
-            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setHistoryOf(p.name)}>
+                履歴
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setEditing(p)}>
+                編集
+              </Button>
+            </div>
           </li>
         ))}
       </ul>
+      <Dialog open={!!historyOf} onOpenChange={(o) => !o && setHistoryOf(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{historyOf} のティア更新履歴</DialogTitle>
+            <DialogDescription>ティアの登録・昇格・降格・変動なし・管理者による変更が、新しい順に並びます。</DialogDescription>
+          </DialogHeader>
+          {historyOf && <TierHistory name={historyOf} />}
+        </DialogContent>
+      </Dialog>
       <PlayerEditor
         key={editing === 'new' ? 'new' : (editing?.name ?? 'none')}
         player={editing}
@@ -715,11 +795,13 @@ function PlayerEditor({
 }) {
   const existing = player && player !== 'new' ? player : null
   const [name, setName] = useState(existing?.name ?? '')
-  const [region, setRegion] = useState<string>(existing?.region ?? 'JP')
+  const [region, setRegion] = useState<string>(existing?.region ?? 'AS')
   const [overall, setOverall] = useState<TierCode | ''>(existing && !existing.overallAuto ? existing.overall : '')
   const [tiers, setTiers] = useState<Partial<Record<ModeId, TierCode | ''>>>(
     Object.fromEntries(MODES.map((m) => [m.id, existing?.tiers[m.id]?.tier ?? ''])),
   )
+  const [discord, setDiscord] = useState(existing?.discord ?? '')
+  const [firstTier, setFirstTier] = useState(existing?.firstTierAt?.slice(0, 10) ?? '')
   const [kills, setKills] = useState(String(existing?.ffa.kills ?? 0))
   const [level, setLevel] = useState(String(existing?.ffa.level ?? 1))
   const [pending, setPending] = useState(false)
@@ -737,6 +819,8 @@ function PlayerEditor({
           overall: overall || null,
           tiers: MODES.flatMap((m) => (tiers[m.id] ? [{ mode: m.id, tier: tiers[m.id] }] : [])),
           ffa: { kills: Number(kills), level: Number(level) },
+          discord: discord.trim() || undefined,
+          firstTierAt: firstTier || undefined,
         },
       })
       toast.success('保存しました')
@@ -785,7 +869,7 @@ function PlayerEditor({
               onChange={(e) => setRegion(e.target.value)}
               className="h-9 rounded-md border bg-background px-2 text-sm"
             >
-              {['JP', 'NA', 'AS', 'EU'].map((r) => (
+              {REGIONS.map((r) => (
                 <option key={r}>{r}</option>
               ))}
             </select>
@@ -810,6 +894,16 @@ function PlayerEditor({
             ))}
           </fieldset>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2">
+              <Label htmlFor="pl-discord">Discord名</Label>
+              <Input id="pl-discord" value={discord} maxLength={40} onChange={(e) => setDiscord(e.target.value)} />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="pl-first">ティア初登録日</Label>
+              <Input id="pl-first" type="date" value={firstTier} onChange={(e) => setFirstTier(e.target.value)} />
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-2">
               <Label htmlFor="pl-kills">FFA 総キル数</Label>

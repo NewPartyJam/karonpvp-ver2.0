@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import { rankLevel, type Player } from '@/data/rankings'
 
 // 称号ごとの配色（上 → 下のグラデーション）。順番は RANK_TITLES と同じ
@@ -15,7 +17,7 @@ export const EMBLEM_COLORS: [string, string][] = [
  * 称号の横に付けるエンブレム。ひし形の盾 + シェブロン（山形）で、ランクが上がるほど段数が増え、
  * Master 以上は星と輝きが付く。
  */
-export function RankEmblem({ points, size = 26 }: { points: number; size?: number }) {
+function EmblemFallback({ points, size = 26 }: { points: number; size?: number }) {
   const level = rankLevel(points)
   const [top, bottom] = EMBLEM_COLORS[level]
   const chevrons = level >= 5 ? 3 : level === 4 ? 2 : 0
@@ -62,5 +64,41 @@ export function RegionBadge({ region }: { region: Player['region'] }) {
     <span className={`hg-region ${region}`} title={`地域: ${region}`}>
       {region}
     </span>
+  )
+}
+
+/**
+ * 称号エンブレムの画像。ここを '/titles' に変えて、public/titles/ に画像ファイルを置けば、
+ * 外部サイトに頼らずに表示できる（ファイル名は下の一覧のとおり）。
+ */
+export const TITLE_IMAGE_BASE = 'https://mctiers.net/titles'
+// RANK_TITLES と同じ順（Rookie → Combat Grandmaster）
+const TITLE_IMAGE_FILES = [
+  'rookie.svg',
+  'combat_novice.svg',
+  'combat_cadet.svg',
+  'combat_specialist.svg',
+  'combat_ace.webp',
+  'combat_master.webp',
+  'combat_grandmaster.webp',
+]
+
+/** 称号の横に付けるエンブレム。画像を読み込めなければ、描いた図形に切り替える */
+export function RankEmblem({ points, size = 26 }: { points: number; size?: number }) {
+  const [failed, setFailed] = useState(false)
+  const level = rankLevel(points)
+  if (failed) return <EmblemFallback points={points} size={size} />
+  return (
+    <img
+      className="hg-emblem"
+      src={`${TITLE_IMAGE_BASE}/${TITLE_IMAGE_FILES[level]}`}
+      alt=""
+      width={size}
+      height={size}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
   )
 }

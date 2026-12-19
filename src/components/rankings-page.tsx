@@ -19,8 +19,10 @@ import { toast } from 'sonner'
 import { AuthNav } from '@/components/auth-nav'
 import { InfoContent } from '@/components/info-dialog'
 import { RankEmblem, RegionBadge } from '@/components/rank-badges'
+import { TierHistory } from '@/components/tier-history'
+import { REGION_NAMES } from '@/lib/types'
 import { useLivePlayers } from '@/lib/live-players'
-import { CategoryIcon, LogoMark } from '@/components/icons'
+import { CategoryIcon } from '@/components/icons'
 import { PixelAvatar } from '@/components/pixel-avatar'
 import {
   MODES,
@@ -104,12 +106,8 @@ function Masthead({
 
   return (
     <header className="hg-wrap hg-masthead">
-      <Link to="/" className="hg-brand" aria-label={`${SITE.romaji} ランキング`}>
-        <LogoMark size={34} />
-        <span className="hg-brand-text">
-          <strong>{SITE.name}</strong>
-          <small>{SITE.romaji}</small>
-        </span>
+      <Link to="/" className="hg-brand" aria-label="KaroTiers ホーム">
+        <img className="hg-logo" src="/karotiers-logo.svg" alt="KaroTiers" width={156} height={27} />
       </Link>
       <nav className="hg-topnav" aria-label="メインナビゲーション">
         <Link to="/">
@@ -533,45 +531,78 @@ function TierGrid({
 function Profile({ player }: { player: Player }) {
   const rank = getRankings().indexOf(player) + 1
   const ffa = ffaTier(player.ffa.level)
+  const owned = MODES.filter((m) => player.tiers[m.id])
+  const first = player.firstTierAt
+    ? new Date(player.firstTierAt).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' })
+    : null
   return (
     <>
-      <div className="hg-profile-top">
-        <PixelAvatar name={player.name} size={64} className="hg-avatar" />
-        <div>
-          <div className="hg-player-head">
-            <h2 id="profile-name">{player.name}</h2>
-            <RegionBadge region={player.region} />
-          </div>
-          <p className="hg-profile-sub">
-            <RankEmblem points={player.points} size={22} />
-            <span className="hg-title">{rankTitle(player.points)}</span>
-          </p>
-          <p className="hg-profile-sub">
-            総合 {player.overall} · #{rank} · {player.points} pt
-            {player.matches > 0 && ` · ${player.matches.toLocaleString('ja-JP')} 試合`} · FFA{' '}
-            {player.ffa.kills.toLocaleString('ja-JP')} キル（{ffa}）
-          </p>
+      <div className="hg-profile-hero">
+        <div className="hg-profile-avatar">
+          <PixelAvatar name={player.name} size={76} className="hg-avatar" />
         </div>
+        <h2 id="profile-name">{player.name}</h2>
+        <p className="hg-profile-title">
+          <RankEmblem points={player.points} size={26} />
+          <span>{rankTitle(player.points)}</span>
+        </p>
+        <p className="hg-profile-region">
+          <RegionBadge region={player.region} />
+          {REGION_NAMES[player.region]}
+        </p>
+        {(player.discord || first) && (
+          <dl className="hg-profile-facts">
+            {player.discord && (
+              <div>
+                <dt>Discord</dt>
+                <dd>{player.discord}</dd>
+              </div>
+            )}
+            {first && (
+              <div>
+                <dt>ティア初登録日</dt>
+                <dd>{first}</dd>
+              </div>
+            )}
+          </dl>
+        )}
       </div>
-      <ul className="hg-profile-list">
-        {MODES.map((mode) => {
-          const r = player.tiers[mode.id]
-          return (
-            <li key={mode.id}>
-              <span className="hg-profile-mode">
-                <CategoryIcon category={mode.id} />
-                {mode.name}
+
+      <h3 className="hg-profile-h">順位</h3>
+      <div className="hg-profile-position">
+        <span className="hg-profile-rank">{rank}.</span>
+        <span className="hg-profile-pos-label">
+          <Trophy /> 総合
+        </span>
+        <span className="hg-profile-pos-points">
+          総合 {player.overall} ・ {player.points} pt
+        </span>
+      </div>
+
+      <h3 className="hg-profile-h">ティア</h3>
+      {owned.length === 0 ? (
+        <p className="hg-muted-note">ティアはまだ登録されていません。</p>
+      ) : (
+        <div className="hg-profile-chips">
+          {owned.map((mode) => {
+            const r = player.tiers[mode.id]!
+            return (
+              <span key={mode.id} className={`hg-chip t${tierLevel(r.tier)}`} title={`${mode.name}: ${r.tier}`}>
+                <span className="hg-chip-icon">
+                  <CategoryIcon category={mode.id} />
+                </span>
+                <span className="hg-chip-label">{r.tier}</span>
               </span>
-              <span className="hg-profile-record">
-                {!r ? '未認定' : r.wins + r.losses > 0 ? `${r.wins}勝 ${r.losses}敗` : '戦績なし'}
-              </span>
-              <span className={`hg-ffa-tier ${r ? `t${tierLevel(r.tier)}` : ''}`}>
-                {r ? r.tier : '—'}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
+            )
+          })}
+        </div>
+      )}
+      <p className="hg-muted-note">
+        FFA {player.ffa.kills.toLocaleString('ja-JP')} キル（{ffa}）
+      </p>
+
+      <h3 className="hg-profile-h">ティア更新履歴</h3>
+      <TierHistory name={player.name} />
     </>
   )
 }
@@ -621,12 +652,8 @@ function SiteFooter() {
   return (
     <footer className="hg-wrap hg-footer">
       <div className="hg-footer-brand">
-        <Link to="/" className="hg-brand">
-          <LogoMark size={30} />
-          <span className="hg-brand-text">
-            <strong>{SITE.name}</strong>
-            <small>{SITE.romaji}</small>
-          </span>
+        <Link to="/" className="hg-brand" aria-label="KaroTiers ホーム">
+          <img className="hg-logo" src="/karotiers-logo.svg" alt="KaroTiers" width={140} height={24} />
         </Link>
         <p>{SITE.romaji} · Duel & FFA ランキング</p>
       </div>
