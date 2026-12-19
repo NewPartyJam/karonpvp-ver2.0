@@ -377,6 +377,8 @@ async function adminEvent(request: Request, line: string): Promise<void> {
 type UserRec = {
   id: string
   name: string
+  /** @ の付くDiscord ID（ログインのたびに更新される） */
+  username?: string
   avatar: string | null
   createdAt: string
   /** 初回のティア申請で登録するMCID・地域（以後の申請・昇格試験はこれを使う） */
@@ -529,6 +531,7 @@ async function route(request: Request): Promise<Response> {
     const user: SessionUser = {
       id: d.id,
       name: d.global_name || d.username,
+      username: d.username,
       avatar: d.avatar ?? null,
     }
     const existing = await get<UserRec>('users', user.id)
@@ -741,6 +744,7 @@ async function route(request: Request): Promise<Response> {
       tiersAtSubmit: have,
       userId: user.id,
       discordName: user.name,
+      discordHandle: user.username ?? rec.username,
       mcid,
       region,
       verified: check === 'exists' ? 'exists' : 'unknown',
@@ -811,6 +815,7 @@ async function route(request: Request): Promise<Response> {
       tiersAtSubmit: have,
       userId: user.id,
       discordName: user.name,
+      discordHandle: user.username ?? rec.username,
       mcid: rec.mcid,
       region: normRegion(rec.region),
       verified: 'exists',
@@ -972,7 +977,7 @@ async function route(request: Request): Promise<Response> {
         app.mcid,
         app.region,
         Object.fromEntries(entries.map((e) => [e.mode, e.tier])) as TierMap,
-        { discord: app.discordName },
+        { discord: app.discordHandle ?? app.discordName },
       )
       app.status = 'done'
       app.result = { outcome: 'register', changes }
@@ -1051,7 +1056,7 @@ async function route(request: Request): Promise<Response> {
           app.mcid,
           app.region,
           Object.fromEntries(modes.map((m) => [m, to])) as TierMap,
-          { discord: app.discordName },
+          { discord: app.discordHandle ?? app.discordName },
         )
       }
       app.status = 'done'

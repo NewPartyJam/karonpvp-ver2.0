@@ -5,7 +5,8 @@ const dec = new TextDecoder()
 export const SESSION_COOKIE = 'kp_session'
 export const SESSION_DAYS = 30
 
-export type SessionUser = { id: string; name: string; avatar: string | null }
+/** name = 表示名 / username = @ の付くDiscord ID（例: newpartyjam） */
+export type SessionUser = { id: string; name: string; username?: string; avatar: string | null }
 type Payload = SessionUser & { exp: number }
 
 function secret(): string {
@@ -76,7 +77,7 @@ export async function readSession(request: Request): Promise<SessionUser | null>
     if (!ok) return null
     const p = JSON.parse(dec.decode(fromB64u(body))) as Payload
     if (typeof p.exp !== 'number' || p.exp < Date.now()) return null
-    return { id: p.id, name: p.name, avatar: p.avatar }
+    return { id: p.id, name: p.name, username: p.username, avatar: p.avatar }
   } catch {
     return null
   }
