@@ -291,14 +291,16 @@ async function notify(
 /** 管理者DMの結果。運営パネルで確認できるように保存する */
 type DmStatus = { ok: boolean; at: string; detail: string }
 
-function explainDmFailure(status: number, body: string): string {
+function explainDmFailure(status: number, body: string, shape = ''): string {
   let code = ''
   try {
     code = String((JSON.parse(body) as { code?: number }).code ?? '')
   } catch {
     /* ignore */
   }
-  if (status === 401) return 'Botトークンが無効です。再発行した場合は、Netlifyの DISCORD_BOT_TOKEN も新しい値に更新して、再デプロイしてください'
+  if (status === 401) {
+    return `Botトークンが無効です。${shape}再発行した場合は、Netlifyの DISCORD_BOT_TOKEN を新しい値に更新して、必ず再デプロイしてください`
+  }
   if (status === 403 || code === '50007') {
     return 'BotがあなたにDMを送れません。Botとあなたのアカウントが同じDiscordサーバーにいるか、そのサーバーのプライバシー設定で「ダイレクトメッセージを許可」しているか確認してください'
   }
@@ -315,7 +317,13 @@ async function sendAdminDm(text: string): Promise<boolean> {
       /* 状態の保存に失敗しても通知処理は続ける */
     }
   }
-  const token = process.env.DISCORD_BOT_TOKEN
+  // 前後の空白・引用符・先頭の「Bot 」が混ざっていても動くように整える
+  const token = (process.env.DISCORD_BOT_TOKEN ?? '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^Bot\s+/i, '')
+    .trim()
+  const shape = `読み込んだ値は${token.length}文字・ドット${token.split('.').length - 1}個です（正しいBotトークンは約70文字で、ドットが2個あります）。`
   if (!token) {
     await save(false, 'DISCORD_BOT_TOKEN が未設定です（Netlifyの Keys and secrets に登録して、再デプロイしてください）')
     return false
@@ -335,7 +343,7 @@ async function sendAdminDm(text: string): Promise<boolean> {
         body: JSON.stringify({ recipient_id: adminId }),
         signal: AbortSignal.timeout(5000),
       })
-      if (!ch.ok) throw new Error(explainDmFailure(ch.status, await ch.text()))
+      if (!ch.ok) throw new Error(explainDmFailure(ch.status, await ch.text(), shape))
       const { id } = (await ch.json()) as { id: string }
       const msg = await fetch(`https://discord.com/api/v10/channels/${id}/messages`, {
         method: 'POST',
@@ -343,7 +351,7 @@ async function sendAdminDm(text: string): Promise<boolean> {
         body: JSON.stringify({ content: text.slice(0, 1900) }),
         signal: AbortSignal.timeout(5000),
       })
-      if (!msg.ok) throw new Error(explainDmFailure(msg.status, await msg.text()))
+      if (!msg.ok) throw new Error(explainDmFailure(msg.status, await msg.text(), shape))
     }),
   )
   for (const r of results) {
