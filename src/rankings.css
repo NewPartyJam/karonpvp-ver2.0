@@ -1,4 +1,4 @@
-/* ranking site styles. Plain CSS, scoped with the `hg-` prefix. */
+/* 鋼PvP — ranking site styles. Plain CSS, scoped with the `hg-` prefix. */
 
 :root {
   --hg-bg: #0d1320;
@@ -78,7 +78,7 @@ body {
   overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; scrollbar-width: none;
 }
 .hg-modes::-webkit-scrollbar { display: none; }
-.hg-modes > * { flex: 0 0 auto; min-width: 108px; scroll-snap-align: start; }
+.hg-modes > * { flex: 0 0 auto; min-width: 92px; scroll-snap-align: start; }
 .hg-mode {
   position: relative; display: flex; flex: 0 0 112px; flex-direction: column; align-items: center; justify-content: flex-end;
   height: 62px; border: 2px solid var(--hg-border); border-bottom: 0; border-radius: 24px 24px 0 0;
@@ -370,4 +370,48 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .hg *, .hg *::before, .hg *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---- アイコン画像（PNG/WEBP）の大きさ。丸や枠からはみ出さないように固定する ---- */
+.hg-skin { display: inline-block; flex: none; width: var(--s, 40px); height: var(--s, 40px); background-repeat: no-repeat; image-rendering: pixelated; }
+.hg-mode-item img { width: 26px; height: 26px; object-fit: contain; transition: transform .15s; }
+.hg-mode:hover .hg-mode-item img { transform: translateY(-2px); }
+.hg-chip-icon img { width: 19px; height: 19px; object-fit: contain; }
+.hg-profile-mode img { width: 18px; height: 18px; object-fit: contain; }
+
+/* ---- 全体を一回り小さく ---- */
+.hg { font-size: 14px; }
+.hg-masthead { height: 56px; margin-top: 20px; gap: 16px; padding: 0 14px; }
+.hg-brand img { width: 30px; height: 30px; }
+.hg-brand-text strong { font-size: 18px; }
+.hg-brand-text small { font-size: 9px; }
+.hg-topnav { gap: 14px; }
+.hg-topnav a { gap: 6px; font-size: 13px; }
+.hg-topnav a svg { width: 18px; height: 18px; }
+.hg-search { padding: 5px 10px; }
+.hg-search svg { width: 16px; height: 16px; }
+.hg-search input { font-size: 13px; }
+.hg-main { margin-top: 34px; }
+.hg-board-title h1 { font-size: 20px; line-height: 28px; }
+.hg-count { font-size: 12.5px; }
+.hg-info-button { height: 32px; font-size: 13px; }
+.hg-server-trophy { width: 38px; height: 38px; }
+.hg-server-trophy svg, .hg-server-trophy img { width: 20px; height: 20px; }
+.hg-rank-row { min-height: 66px; margin-top: 6px; }
+.hg-podium { height: 48px; }
+.hg-podium strong { font-size: 28px; }
+.hg-mode { height: 54px; flex-basis: 96px; }
+.hg-mode-item { height: 28px; }
+.hg-mode-name { font-size: 13px; line-height: 20px; }
+.hg-player-name { font-size: clamp(15px, 4vw, 19px); }
+.hg-player-note { font-size: clamp(12px, 3.3vw, 13.5px); }
+.hg-emblem { width: 22px; height: 22px; }
+.hg-chip-icon { width: 28px; height: 28px; }
+.hg-chip { width: 34px; }
+.hg-chip-label { font-size: 10.5px; }
+@media (max-width: 768px) {
+  .hg { padding: 0 8px; }
+  .hg-podium strong { font-size: 24px; }
+  .hg-podium .hg-avatar { left: 54px; width: 34px; height: 34px; }
+  .hg-board-title h1 { font-size: 18px; line-height: 25px; }
 }
