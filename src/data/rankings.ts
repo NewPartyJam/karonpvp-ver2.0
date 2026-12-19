@@ -17,6 +17,16 @@ export const SITE = {
   discordUrl: 'https://discord.gg/karoasu-bu-an-ding-1142835701977731102',
 } as const
 
+/** 地域コード。JP は廃止（既存の JP は AS として扱う） */
+export const REGION_CODES = ['NA', 'EU', 'AS', 'AU', 'SA', 'ME', 'AF'] as const
+export type RegionCode = (typeof REGION_CODES)[number]
+
+/** 古いデータの 'JP' を AS に読み替える */
+export function normRegion(r: string | undefined): RegionCode {
+  if (r === 'JP' || !r) return 'AS'
+  return (REGION_CODES as readonly string[]).includes(r) ? (r as RegionCode) : 'AS'
+}
+
 export type ModeId = 'sword' | 'mace' | 'netherite' | 'pot' | 'crystal' | 'ticket'
 
 export type Mode = { id: ModeId; name: string; jp: string }
@@ -67,7 +77,11 @@ export type ModeResult = {
 
 export type Player = {
   name: string
-  region: 'JP' | 'NA' | 'AS' | 'EU'
+  region: RegionCode
+  /** Discord 名（ティア登録時に自動で入る。運営が編集もできる） */
+  discord?: string
+  /** 初めてティアが登録された日（ISO 日時） */
+  firstTierAt?: string
   /** 総合ティア（手動指定） */
   overall: TierCode
   /** 各モードのティアから計算したポイント */
@@ -152,7 +166,7 @@ export function bestTier(tiers: PlayerInput['tiers']): TierCode {
 export const PLAYER_INPUTS: PlayerInput[] = [
   {
     name: 'SwettyMC',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT1',
     tiers: {
       sword: t('HT1'),
@@ -165,7 +179,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'eagz2035',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT1',
     tiers: {
       sword: t('LT2'),
@@ -178,7 +192,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'menmen110',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT1',
     tiers: {
       sword: t('LT1'),
@@ -191,7 +205,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'Hruka657',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT3',
     tiers: {
       sword: t('HT4'),
@@ -203,7 +217,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'yvvulo',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT1',
     tiers: {
       sword: t('HT1'),
@@ -215,7 +229,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'Yonegon7',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT3',
     tiers: {
       sword: t('LT3'),
@@ -228,7 +242,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'Tempest5656',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT2',
     tiers: {
       sword: t('LT1'),
@@ -241,7 +255,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'levelJP5087',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT4',
     tiers: {
       sword: t('LT4'),
@@ -252,7 +266,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'Bid Side 7778',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT3',
     tiers: {
       sword: t('LT3'),
@@ -264,7 +278,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
   {
     name: 'LEMONZZKIRBY',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT3',
     tiers: {
       sword: t('HT3'),
@@ -277,7 +291,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
     name: 'Touyu 893',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT4',
     tiers: {
       sword: t('LT4'),
@@ -290,7 +304,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
     name: 'LiruJP',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT3',
     tiers: {
       sword: t('HT3'),
@@ -303,7 +317,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
     name: 'koadesu14',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT4',
     tiers: {
       sword: t('LT4'),
@@ -316,7 +330,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
     name: 'DebileCorgi3013',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT1',
     tiers: {
       sword: t('LT1'),
@@ -327,7 +341,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
     name: 'Yukichi0511',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT5',
     tiers: {
       sword: t('LT5'),
@@ -340,7 +354,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
     name: 'tenhori',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT1',
     tiers: {
       sword: t('HT1'),
@@ -353,7 +367,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
      name: 'sitoSAB',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT2',
     tiers: {
       sword: t('HT1'),
@@ -364,7 +378,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
       name: 'omo pwp',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT3',
     tiers: {
       sword: t('LT2'),
@@ -375,7 +389,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
    {
       name: 'Eddiee Watson',
-    region: 'JP',
+    region: 'AS',
     overall: 'HT3',
     tiers: {
       sword: t('LT2'),
@@ -386,7 +400,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
     {
     name: 'LemonHurdle9087',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT3',
     tiers: {
       sword: t('LT3'),
@@ -399,7 +413,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
     {
     name: 'Lvnar1s',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT2',
     tiers: {
       sword: t('LT2'),
@@ -410,7 +424,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
     {
     name: 'Gobaan510',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT4',
     tiers: {
       sword: t('HT5'),
@@ -423,7 +437,7 @@ export const PLAYER_INPUTS: PlayerInput[] = [
   },
     {
     name: 'Nina36x',
-    region: 'JP',
+    region: 'AS',
     overall: 'LT5',
     tiers: {
       sword: t('LT5'),
@@ -462,7 +476,7 @@ export function mergeInputs(records: readonly PlayerRecord[]): PlayerInput[] {
     if (r.hidden) {
       map.delete(key)
     } else {
-      const rest: PlayerRecord = { ...r }
+      const rest: PlayerRecord = { ...r, region: normRegion(r.region) }
       delete rest.hidden
       map.set(key, rest)
     }
