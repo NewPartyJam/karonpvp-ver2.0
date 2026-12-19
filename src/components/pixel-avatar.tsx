@@ -103,24 +103,22 @@ export function PixelAvatar({
     return <PixelFallback name={name} size={size} className={className} />
   }
 
-  // スキン(64px幅)の顔 (8,8) と帽子レイヤー (40,8) を、size に合わせて拡大表示する
-  const layer = (x: number): React.CSSProperties => ({
-    position: 'absolute',
-    inset: 0,
-    backgroundImage: `url(${TEXTURE_BASE}${textureId})`,
-    backgroundSize: `${size * 8}px auto`,
-    backgroundPosition: `-${(size / 8) * x}px -${size}px`,
-    imageRendering: 'pixelated',
-  })
-
+  // スキン(64×64)の顔 (8,8) と帽子レイヤー (40,8) を、背景画像2枚で重ねて表示する。
+  // 位置・大きさはCSS側（.hg-avatar など）で決まるので、inline では position / width / height を指定しない
+  const url = `url(${TEXTURE_BASE}${textureId})`
   return (
     <span
-      className={className}
-      style={{ position: 'relative', display: 'inline-block', width: size, height: size }}
+      className={`hg-skin ${className ?? ''}`}
+      style={
+        {
+          '--s': `${size}px`,
+          backgroundImage: `${url}, ${url}`,
+          backgroundSize: '800% 800%, 800% 800%',
+          // 800%拡大した画像の 40px / 8px の位置（= 5/7, 1/7）
+          backgroundPosition: '71.4286% 14.2857%, 14.2857% 14.2857%',
+        } as React.CSSProperties
+      }
       aria-hidden="true"
-    >
-      <span style={layer(8)} />
-      <span style={layer(40)} />
-    </span>
+    />
   )
 }
