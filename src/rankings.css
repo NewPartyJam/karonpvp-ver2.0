@@ -381,7 +381,12 @@ body {
 
 /* ---- 全体を一回り小さく ---- */
 .hg { font-size: 14px; }
-.hg-masthead { height: 56px; margin-top: 20px; gap: 16px; padding: 0 14px; }
+@media (min-width: 1024px) {
+  .hg-masthead { height: 56px; margin-top: 20px; gap: 16px; padding: 0 14px; }
+}
+@media (max-width: 1023px) {
+  .hg-masthead { padding: 10px 14px; gap: 10px; }
+}
 .hg-brand img { width: 30px; height: 30px; }
 .hg-brand-text strong { font-size: 18px; }
 .hg-brand-text small { font-size: 9px; }
