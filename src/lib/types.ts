@@ -101,6 +101,8 @@ export type Application = {
   id: string
   userId: string
   discordName: string
+  /** @ の付くDiscord ID（例: newpartyjam）。ログインし直すと入る */
+  discordHandle?: string
   mcid: string
   region: Region
   /** exists = 照合済み / unknown = 照合サービスに接続できず未確認 */
