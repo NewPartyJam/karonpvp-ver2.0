@@ -497,7 +497,7 @@ function Applications({ onChanged }: { onChanged: () => Promise<void> }) {
                   <dd>{a.mcid}</dd>
                   <dt className="text-muted-foreground">Discord</dt>
                   <dd className="break-all">
-                    {a.discordName}（ID: {a.userId}）
+                    {a.discordHandle ? `@${a.discordHandle}` : a.discordName}（表示名: {a.discordName} / ID: {a.userId}）
                   </dd>
                   {objection && (
                     <>
@@ -819,7 +819,7 @@ function PlayerEditor({
           overall: overall || null,
           tiers: MODES.flatMap((m) => (tiers[m.id] ? [{ mode: m.id, tier: tiers[m.id] }] : [])),
           ffa: { kills: Number(kills), level: Number(level) },
-          discord: discord.trim() || undefined,
+          discord: discord.trim().replace(/^@/, '') || undefined,
           firstTierAt: firstTier || undefined,
         },
       })
@@ -896,7 +896,7 @@ function PlayerEditor({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-2">
-              <Label htmlFor="pl-discord">Discord名</Label>
+              <Label htmlFor="pl-discord">Discord ID（@の名前）</Label>
               <Input id="pl-discord" value={discord} maxLength={40} onChange={(e) => setDiscord(e.target.value)} />
             </div>
             <div className="grid gap-2">

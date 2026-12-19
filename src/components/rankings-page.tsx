@@ -555,7 +555,7 @@ function Profile({ player }: { player: Player }) {
             {player.discord && (
               <div>
                 <dt>Discord</dt>
-                <dd>{player.discord}</dd>
+                <dd>@{player.discord.replace(/^@/, '')}</dd>
               </div>
             )}
             {first && (
