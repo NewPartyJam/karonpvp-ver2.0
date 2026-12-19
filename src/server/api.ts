@@ -7,6 +7,7 @@ import {
   TIER_CODES,
   bestTier,
   mergeInputs,
+  normRegion,
   norm,
   type ModeId,
   type PlayerRecord,
@@ -41,8 +42,10 @@ import {
 import {
   applyTierChanges,
   findPlayer,
+  listHistory,
   loadRecords,
   mergedPlayers,
+  recordKeep,
   rankIndex,
   removePlayer,
   savePlayer,
@@ -285,20 +288,54 @@ async function notify(
   await put('notices', `${userId}/${id}`, notice)
 }
 
+/** 管理者DMの結果。運営パネルで確認できるように保存する */
+type DmStatus = { ok: boolean; at: string; detail: string }
+
+function explainDmFailure(status: number, body: string): string {
+  let code = ''
+  try {
+    code = String((JSON.parse(body) as { code?: number }).code ?? '')
+  } catch {
+    /* ignore */
+  }
+  if (status === 401) return 'Botトークンが無効です。再発行した場合は、Netlifyの DISCORD_BOT_TOKEN も新しい値に更新して、再デプロイしてください'
+  if (status === 403 || code === '50007') {
+    return 'BotがあなたにDMを送れません。Botとあなたのアカウントが同じDiscordサーバーにいるか、そのサーバーのプライバシー設定で「ダイレクトメッセージを許可」しているか確認してください'
+  }
+  if (status === 404 || code === '10013') return 'ADMIN_DISCORD_IDS のDiscord IDが正しくありません（存在しないユーザーです）'
+  return `Discord APIがエラーを返しました（HTTP ${status}${code ? `・コード ${code}` : ''}）`
+}
+
 /** Discord の Bot トークンで運営にDMを送る。成功したら true */
 async function sendAdminDm(text: string): Promise<boolean> {
+  const save = async (ok: boolean, detail: string) => {
+    try {
+      await put('history', '_dm-status', { ok, at: now(), detail } satisfies DmStatus)
+    } catch {
+      /* 状態の保存に失敗しても通知処理は続ける */
+    }
+  }
   const token = process.env.DISCORD_BOT_TOKEN
-  if (!token) return false
+  if (!token) {
+    await save(false, 'DISCORD_BOT_TOKEN が未設定です（Netlifyの Keys and secrets に登録して、再デプロイしてください）')
+    return false
+  }
+  const ids = adminIds()
+  if (ids.length === 0) {
+    await save(false, 'ADMIN_DISCORD_IDS が空です。運営のDiscord ID（数字）を登録してください')
+    return false
+  }
   const headers = { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' }
+  const failures: string[] = []
   const results = await Promise.allSettled(
-    adminIds().map(async (adminId) => {
+    ids.map(async (adminId) => {
       const ch = await fetch('https://discord.com/api/v10/users/@me/channels', {
         method: 'POST',
         headers,
         body: JSON.stringify({ recipient_id: adminId }),
         signal: AbortSignal.timeout(5000),
       })
-      if (!ch.ok) throw new Error(`DM channel: HTTP ${ch.status}`)
+      if (!ch.ok) throw new Error(explainDmFailure(ch.status, await ch.text()))
       const { id } = (await ch.json()) as { id: string }
       const msg = await fetch(`https://discord.com/api/v10/channels/${id}/messages`, {
         method: 'POST',
@@ -306,11 +343,16 @@ async function sendAdminDm(text: string): Promise<boolean> {
         body: JSON.stringify({ content: text.slice(0, 1900) }),
         signal: AbortSignal.timeout(5000),
       })
-      if (!msg.ok) throw new Error(`DM send: HTTP ${msg.status}`)
+      if (!msg.ok) throw new Error(explainDmFailure(msg.status, await msg.text()))
     }),
   )
-  for (const r of results) if (r.status === 'rejected') console.error('管理者DMに失敗:', r.reason)
-  return results.some((r) => r.status === 'fulfilled')
+  for (const r of results) {
+    if (r.status === 'rejected') failures.push(r.reason instanceof Error ? r.reason.message : String(r.reason))
+  }
+  const ok = results.some((r) => r.status === 'fulfilled')
+  await save(ok, ok ? 'DMを送信できました' : failures[0] ?? 'DMを送信できませんでした')
+  if (failures.length) console.error('管理者DMに失敗:', failures)
+  return ok
 }
 
 /**
@@ -336,7 +378,7 @@ type UserRec = {
 
 /** 古い形式の申請データにも既定値を補う */
 function fixApp(a: Application): Application {
-  return { kind: 'tier', modes: [], method: null, tiersAtSubmit: {}, evidence: [], links: [], via: 'normal', achievements: '', ...a }
+  return { kind: 'tier', modes: [], method: null, tiersAtSubmit: {}, evidence: [], links: [], via: 'normal', achievements: '', ...a, region: normRegion(a.region) }
 }
 
 async function listApps(): Promise<Application[]> {
@@ -534,6 +576,13 @@ async function route(request: Request): Promise<Response> {
     return json({ records: await loadRecords() }, 200, { 'Cache-Control': 'public, max-age=30' })
   }
 
+  // ===== ティア更新履歴（誰でも取得可）=====
+  if (is('GET', 'players/history')) {
+    const name = (url.searchParams.get('name') ?? '').trim()
+    if (!name || name.length > 40) throw new HttpError(400, '名前を指定してください')
+    return json({ events: await listHistory(name) }, 200, { 'Cache-Control': 'public, max-age=30' })
+  }
+
   // ===== ここから先はログイン必須 =====
   const session = await readSession(request)
 
@@ -617,7 +666,7 @@ async function route(request: Request): Promise<Response> {
     const active = activeOf(apps)
     const registered = rec?.mcid ? tiersOf(findPlayer(await mergedPlayers(), rec.mcid)) : {}
     return json({
-      profile: rec?.mcid && rec.region ? { mcid: rec.mcid, region: rec.region } : null,
+      profile: rec?.mcid && rec.region ? { mcid: rec.mcid, region: normRegion(rec.region) } : null,
       registered,
       active: active ?? null,
       history: apps.filter((a) => a.status === 'done').slice(0, 10),
@@ -650,7 +699,7 @@ async function route(request: Request): Promise<Response> {
       createdAt: now(),
     }
     let mcid = rec.mcid
-    let region = rec.region
+    let region = rec.region ? normRegion(rec.region) : undefined
     let check: McidCheck = 'exists'
     if (!mcid || !region) {
       if (!body.mcid || !body.region) throw new HttpError(400, 'MCIDと地域を入力してください')
@@ -755,7 +804,7 @@ async function route(request: Request): Promise<Response> {
       userId: user.id,
       discordName: user.name,
       mcid: rec.mcid,
-      region: rec.region,
+      region: normRegion(rec.region),
       verified: 'exists',
       status: 'pending',
       testType: null,
@@ -865,15 +914,29 @@ async function route(request: Request): Promise<Response> {
       const data = await getBlob('evidence', `${app.id}/${f.id}`)
       if (!data) throw new HttpError(404, 'ファイルが見つかりません')
       const inline = f.type.startsWith('image/') || f.type.startsWith('video/')
-      return new Response(data, {
-        headers: {
-          'Content-Type': f.type,
-          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
-          'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "sandbox; default-src 'none'",
-          'Cache-Control': 'private, no-store',
-        },
-      })
+      const total = data.byteLength
+      const headers: Record<string, string> = {
+        'Content-Type': f.type,
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
+        'Cache-Control': 'private, max-age=600',
+        // iPhone（Safari）の動画再生には Range（部分取得）への対応が必須
+        'Accept-Ranges': 'bytes',
+      }
+      const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '')
+      if (range && (range[1] !== '' || range[2] !== '')) {
+        const start = range[1] === '' ? Math.max(0, total - Number(range[2])) : Number(range[1])
+        const last = range[1] === '' || range[2] === '' ? total - 1 : Math.min(Number(range[2]), total - 1)
+        if (start >= total || last < start) {
+          return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } })
+        }
+        return new Response(data.slice(start, last + 1), {
+          status: 206,
+          headers: { ...headers, 'Content-Range': `bytes ${start}-${last}/${total}`, 'Content-Length': String(last - start + 1) },
+        })
+      }
+      return new Response(data, { headers: { ...headers, 'Content-Length': String(total) } })
     }
 
     // 新規ティア申請の受理: 登録するカテゴリーとティアを選んで適用する
@@ -901,6 +964,7 @@ async function route(request: Request): Promise<Response> {
         app.mcid,
         app.region,
         Object.fromEntries(entries.map((e) => [e.mode, e.tier])) as TierMap,
+        { discord: app.discordName },
       )
       app.status = 'done'
       app.result = { outcome: 'register', changes }
@@ -956,7 +1020,9 @@ async function route(request: Request): Promise<Response> {
         throw new HttpError(409, '審査待ちの昇格試験のみ結果を入力できます')
       }
       let changes: TierChange[] = []
-      if (body.outcome !== 'keep') {
+      if (body.outcome === 'keep') {
+        await recordKeep(app.mcid, app.modes, tiersOf(findPlayer(await mergedPlayers(), app.mcid)))
+      } else {
         const modes = [...new Set(body.modes)]
         if (modes.length === 0) throw new HttpError(400, '変動させるカテゴリーを選択してください')
         if (!body.tier) throw new HttpError(400, 'ティアを選択してください')
@@ -977,6 +1043,7 @@ async function route(request: Request): Promise<Response> {
           app.mcid,
           app.region,
           Object.fromEntries(modes.map((m) => [m, to])) as TierMap,
+          { discord: app.discordName },
         )
       }
       app.status = 'done'
@@ -989,6 +1056,15 @@ async function route(request: Request): Promise<Response> {
         body: `${app.via === 'objection' ? '異議申し立てが認められ、審査を行いました。\n' : ''}理由：${body.reason}${changes.length ? `\n${formatChanges(changes)}` : ''}`,
       })
       return json({ ok: true })
+    }
+
+    // Discord通知の状態確認・テスト送信
+    if (is('GET', 'admin/dm-status')) {
+      return json({ status: await get<DmStatus>('history', '_dm-status') })
+    }
+    if (is('POST', 'admin/test-dm')) {
+      const ok = await sendAdminDm('✅ テスト通知です。このメッセージが届いていれば、DM通知は正常に動いています。')
+      return json({ ok, status: await get<DmStatus>('history', '_dm-status') })
     }
 
     // ----- 選手データの編集（サイトから直接）-----
@@ -1005,10 +1081,12 @@ async function route(request: Request): Promise<Response> {
         request,
         z.object({
           name: mcidSchema,
-          region: z.enum(['JP', 'NA', 'AS', 'EU']),
+          region: z.enum(REGIONS),
           overall: z.enum(TIER_CODES).nullable(), // null = 各モードの最高ティアから自動
           tiers: z.array(z.object({ mode: z.enum(MODE_IDS), tier: z.enum(TIER_CODES) })).max(MODE_IDS.length),
           ffa: z.object({ kills: z.number().int().min(0).max(99999), level: z.number().int().min(1).max(10) }),
+          discord: z.string().trim().max(40).optional(),
+          firstTierAt: z.string().trim().max(40).optional(),
         }),
       )
       const name = b.name as string
@@ -1018,14 +1096,20 @@ async function route(request: Request): Promise<Response> {
         const prev = existing?.tiers[e.mode]
         tiers[e.mode] = { tier: e.tier, wins: prev?.wins ?? 0, losses: prev?.losses ?? 0 }
       }
-      await savePlayer({
-        name: existing?.name ?? name,
-        region: b.region,
-        overall: b.overall ?? bestTier(tiers),
-        overallAuto: b.overall === null,
-        tiers,
-        ffa: b.ffa,
-      })
+      const firstTier = b.firstTierAt ? new Date(b.firstTierAt) : null
+      await savePlayer(
+        {
+          name: existing?.name ?? name,
+          region: b.region,
+          overall: b.overall ?? bestTier(tiers),
+          overallAuto: b.overall === null,
+          tiers,
+          ffa: b.ffa,
+          discord: b.discord || undefined,
+          firstTierAt: firstTier && !Number.isNaN(firstTier.getTime()) ? firstTier.toISOString() : existing?.firstTierAt,
+        },
+        existing,
+      )
       return json({ ok: true })
     }
 
