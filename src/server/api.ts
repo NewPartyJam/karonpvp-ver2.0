@@ -34,6 +34,8 @@ import {
   createSessionCookie,
   parseCookies,
   readSession,
+  signState,
+  verifyState,
   type SessionUser,
 } from './session'
 import {
@@ -61,7 +63,19 @@ class HttpError extends Error {
 const now = () => new Date().toISOString()
 
 function json(data: unknown, status = 200, headers?: HeadersInit): Response {
-  return Response.json(data, { status, headers })
+  const h = new Headers(headers)
+  // 文字コードを明示する（日本語のエラー文が文字化けしないように）
+  h.set('Content-Type', 'application/json; charset=utf-8')
+  return new Response(JSON.stringify(data), { status, headers: h })
+}
+
+const escapeHtml = (t: string) =>
+  t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
+
+/** ログイン処理の失敗は、JSONではなく読みやすいページで知らせる */
+function authFail(message: string): Response {
+  const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ログインできませんでした</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;padding:16px;background:#0d1320;color:#e6edf7;font-family:system-ui,sans-serif"><main style="max-width:420px"><h1 style="font-size:20px">ログインできませんでした</h1><p>${escapeHtml(message)}</p><p style="color:#9fb0c6;font-size:14px">ログインを始めたときと同じブラウザで、もう一度お試しください。</p><p><a style="color:#8ab4ff" href="/">トップへ戻る</a></p></main></body></html>`
+  return new Response(html, { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 }
 
 function adminIds(): string[] {
@@ -383,6 +397,11 @@ export async function handleApi(request: Request): Promise<Response> {
   try {
     return await route(request)
   } catch (e) {
+    const p = new URL(request.url).pathname
+    if (request.method === 'GET' && (p === '/api/auth/login' || p === '/api/auth/callback')) {
+      console.error(e)
+      return authFail(e instanceof HttpError ? e.message : 'ログインに失敗しました。もう一度お試しください')
+    }
     if (e instanceof HttpError) return json({ error: e.message, code: e.code }, e.status)
     console.error(e)
     return json({ error: 'サーバーエラーが発生しました' }, 500)
@@ -400,9 +419,10 @@ async function route(request: Request): Promise<Response> {
   if (is('GET', 'auth/login')) {
     const clientId = process.env.DISCORD_CLIENT_ID
     if (!clientId) throw new HttpError(500, 'DISCORD_CLIENT_ID が未設定です')
-    const state = crypto.randomUUID()
+    const nonce = crypto.randomUUID()
     const next = url.searchParams.get('next') ?? '/apply'
     const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/apply'
+    const state = await signState({ next: safeNext, nonce })
     const auth = new URL('https://discord.com/oauth2/authorize')
     auth.searchParams.set('client_id', clientId)
     auth.searchParams.set('response_type', 'code')
@@ -410,16 +430,23 @@ async function route(request: Request): Promise<Response> {
     auth.searchParams.set('state', state)
     auth.searchParams.set('redirect_uri', `${siteUrl(request)}/api/auth/callback`)
     const headers = new Headers({ Location: auth.toString() })
-    headers.append('Set-Cookie', cookie('kp_oauth', state, { secure, maxAge: 600 }))
-    headers.append('Set-Cookie', cookie('kp_next', safeNext, { secure, maxAge: 600 }))
+    headers.append('Set-Cookie', cookie('kp_oauth', nonce, { secure, maxAge: 600 }))
     return new Response(null, { status: 302, headers })
   }
 
   if (is('GET', 'auth/callback')) {
     const cookies = parseCookies(request.headers.get('cookie'))
     const code = url.searchParams.get('code')
-    const state = url.searchParams.get('state')
-    if (!code || !state || !cookies.kp_oauth || !timingSafeEqual(state, cookies.kp_oauth)) {
+    const stateParam = url.searchParams.get('state')
+    if (url.searchParams.get('error')) {
+      throw new HttpError(400, 'Discordでの認証がキャンセルされました')
+    }
+    const state = stateParam ? await verifyState(stateParam) : null
+    if (!code || !state) {
+      throw new HttpError(400, 'ログインの有効期限が切れたか、リンクが正しくありません。もう一度お試しください')
+    }
+    // ログインを始めたブラウザの Cookie が残っている場合だけ、照合する（別のブラウザで戻ってきた場合は通す）
+    if (cookies.kp_oauth && !timingSafeEqual(state.nonce, cookies.kp_oauth)) {
       throw new HttpError(400, 'ログインに失敗しました。もう一度お試しください')
     }
     const clientId = process.env.DISCORD_CLIENT_ID
@@ -457,11 +484,10 @@ async function route(request: Request): Promise<Response> {
     const existing = await get<UserRec>('users', user.id)
     await put('users', user.id, { ...existing, ...user, createdAt: existing?.createdAt ?? now() })
 
-    const next = cookies.kp_next?.startsWith('/') && !cookies.kp_next.startsWith('//') ? cookies.kp_next : '/apply'
+    const next = state.next.startsWith('/') && !state.next.startsWith('//') ? state.next : '/apply'
     const headers = new Headers({ Location: next })
     headers.append('Set-Cookie', await createSessionCookie(user, secure))
     headers.append('Set-Cookie', cookie('kp_oauth', '', { secure, maxAge: 0 }))
-    headers.append('Set-Cookie', cookie('kp_next', '', { secure, maxAge: 0 }))
     return new Response(null, { status: 302, headers })
   }
 

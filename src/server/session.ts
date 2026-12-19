@@ -81,3 +81,27 @@ export async function readSession(request: Request): Promise<SessionUser | null>
     return null
   }
 }
+
+/**
+ * OAuth の state。Cookie に頼らず、署名付きの値にして Discord との往復で持ち回る。
+ * （ログインを始めたブラウザと、Discord から戻ってくるブラウザが違うスマホでも失敗しないようにするため）
+ */
+export async function signState(data: { next: string; nonce: string }): Promise<string> {
+  const body = toB64u(enc.encode(JSON.stringify({ ...data, exp: Date.now() + 10 * 60_000 })))
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(), enc.encode(body)))
+  return `${body}.${toB64u(sig)}`
+}
+
+export async function verifyState(token: string): Promise<{ next: string; nonce: string } | null> {
+  const [body, sig] = token.split('.')
+  if (!body || !sig) return null
+  try {
+    const ok = await crypto.subtle.verify('HMAC', await hmacKey(), fromB64u(sig), enc.encode(body))
+    if (!ok) return null
+    const p = JSON.parse(dec.decode(fromB64u(body))) as { next: string; nonce: string; exp: number }
+    if (typeof p.exp !== 'number' || p.exp < Date.now()) return null
+    return { next: p.next, nonce: p.nonce }
+  } catch {
+    return null
+  }
+}
