@@ -2,6 +2,7 @@ import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
 
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { ProfileGate } from '@/components/profile-gate'
 import { MeProvider } from '@/lib/me'
 import { NotFoundPage } from '@/components/error-pages'
 
@@ -68,7 +69,10 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body>
         <TooltipProvider>
-          <MeProvider>{children}</MeProvider>
+          <MeProvider>
+            <ProfileGate />
+            {children}
+          </MeProvider>
         </TooltipProvider>
         <Toaster />
         <Scripts />
