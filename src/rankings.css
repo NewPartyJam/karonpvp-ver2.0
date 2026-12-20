@@ -461,3 +461,21 @@ body {
 .hg-profile-pos-label svg { width: 20px; height: 20px; color: var(--hg-gold); }
 .hg-profile-pos-points { margin-left: auto; color: #9aa7bd; font-size: 13px; }
 .hg-profile-chips { display: flex; flex-wrap: wrap; gap: 10px 8px; padding: 10px; border: 2px solid var(--hg-border); border-radius: 14px; background: var(--hg-row); }
+
+/* ---- プロフィールの3Dアイコン・順位ごとの枠の色・称号の色 ---- */
+.hg-bust { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.hg-profile-avatar { position: relative; border-color: #354158; }
+.hg-profile-avatar[data-rank='1'] { border-color: #e8b43c; }
+.hg-profile-avatar[data-rank='2'] { border-color: #c8d2de; }
+.hg-profile-avatar[data-rank='3'] { border-color: #c98a4b; }
+.hg-profile-position[data-rank='1'] .hg-profile-rank { background: #e8b43c; }
+.hg-profile-position[data-rank='2'] .hg-profile-rank { background: #9fb0bd; }
+.hg-profile-position[data-rank='3'] .hg-profile-rank { background: #b26a37; }
+.hg-profile-position[data-rank='other'] .hg-profile-rank { background: #1f2940; }
+.hg-profile-position[data-rank='other'] { border-color: #2a3550; }
+/* 称号の色（Combat Master / Grandmaster は金色のまま） */
+.hg-profile-title[data-level='4'] { background: #5b2238; color: #ffb3c8 !important; }
+.hg-profile-title[data-level='3'] { background: #432f63; color: #d4b8ff !important; }
+.hg-profile-title[data-level='2'] { background: #2b3258; color: #a9aaff !important; }
+.hg-profile-title[data-level='1'] { background: #343a5c; color: #b6aaff !important; }
+.hg-profile-title[data-level='0'] { background: #2e3646; color: #aab3c4 !important; }
