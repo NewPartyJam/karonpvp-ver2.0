@@ -133,6 +133,17 @@ export function ffaTier(level: number): TierCode {
   return TIER_CODES[TIER_CODES.length - n] ?? 'LT5'
 }
 
+/**
+ * 表示用: ティアを持つカテゴリーを、ティアの高い順（HT1 > LT1 > HT2 > … > LT5）に並べる。
+ * 同じ階級が複数あるときは、従来のカテゴリー順（Sword, Mace, Neth Pot, Pot, Crystal, Ticket）のまま。
+ */
+export function tierEntries(player: Pick<Player, 'tiers'>): { mode: Mode; result: ModeResult }[] {
+  return MODES.flatMap((mode) => {
+    const result = player.tiers[mode.id]
+    return result ? [{ mode, result }] : []
+  }).sort((a, b) => TIER_CODES.indexOf(a.result.tier) - TIER_CODES.indexOf(b.result.tier))
+}
+
 /** 勝敗が無い場合は NaN にせず null を返す */
 export function winRate(r: ModeResult): number | null {
   const total = r.wins + r.losses
