@@ -2,7 +2,7 @@
  * プレイヤーのスキン（顔）を表示する。スキンが取得できない間・取得できなかった場合は、
  * 名前から生成した8×8のピクセルアートを表示する。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useSkinTexture } from '@/lib/skins'
 
@@ -126,80 +126,134 @@ export function PixelAvatar({
 /* ───────── プロフィール用: 頭と上半身を3Dで表示 ───────── */
 
 type UV = [number, number]
-type Face = 'front' | 'back' | 'right' | 'left' | 'top'
-type BoxUV = Record<Face, UV>
+type BoxUV = { front: UV; left: UV; top: UV }
+type Vec = [number, number, number]
 
-// 標準スキン(64×64)のUV。right = キャラクターの右側
-const HEAD: BoxUV = { front: [8, 8], back: [24, 8], right: [0, 8], left: [16, 8], top: [8, 0] }
-const HAT: BoxUV = { front: [40, 8], back: [56, 8], right: [32, 8], left: [48, 8], top: [40, 0] }
-const BODY: BoxUV = { front: [20, 20], back: [32, 20], right: [16, 20], left: [28, 20], top: [20, 16] }
-const JACKET: BoxUV = { front: [20, 36], back: [32, 36], right: [16, 36], left: [28, 36], top: [20, 32] }
-const R_ARM: BoxUV = { front: [44, 20], back: [52, 20], right: [40, 20], left: [48, 20], top: [44, 16] }
-const R_SLEEVE: BoxUV = { front: [44, 36], back: [52, 36], right: [40, 36], left: [48, 36], top: [44, 32] }
-const L_ARM: BoxUV = { front: [36, 52], back: [44, 52], right: [32, 52], left: [40, 52], top: [36, 48] }
-const L_SLEEVE: BoxUV = { front: [52, 52], back: [60, 52], right: [48, 52], left: [56, 52], top: [52, 48] }
+// 標準スキン(64×64)のUV
+const HEAD: BoxUV = { front: [8, 8], left: [16, 8], top: [8, 0] }
+const HAT: BoxUV = { front: [40, 8], left: [48, 8], top: [40, 0] }
+const BODY: BoxUV = { front: [20, 20], left: [28, 20], top: [20, 16] }
+const JACKET: BoxUV = { front: [20, 36], left: [28, 36], top: [20, 32] }
+const R_ARM: BoxUV = { front: [44, 20], left: [48, 20], top: [44, 16] }
+const R_SLEEVE: BoxUV = { front: [44, 36], left: [48, 36], top: [44, 32] }
+const L_ARM: BoxUV = { front: [36, 52], left: [40, 52], top: [36, 48] }
+const L_SLEEVE: BoxUV = { front: [52, 52], left: [56, 52], top: [52, 48] }
 
-const S = 4.6 // スキン1ピクセルあたりの画面上の大きさ(px)
+// 少し斜め上から見たときの、x / y / z（手前）方向の1単位が画面上で動く量（rotateY -26°, rotateX -12° の平行投影）
+const EX: [number, number] = [0.8988, 0.0911]
+const EY: [number, number] = [0, 0.9781]
+const EZ: [number, number] = [-0.4384, 0.1869]
+const LOGICAL = 98 // 丸い枠の内側の大きさ(px)
+const S = 5 // スキン1ピクセルあたりの大きさ(px)
 
-function boxFaces(
-  key: string,
-  url: string,
+const proj = ([x, y, z]: Vec): [number, number] => [
+  x * EX[0] + y * EY[0] + z * EZ[0],
+  x * EX[1] + y * EY[1] + z * EZ[1],
+]
+
+/** スキンの一部（テクスチャ上の長方形）を、3D上の平行四辺形に貼り付けて描く */
+function drawFace(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dpr: number,
+  origin: [number, number],
+  [u, v]: UV,
+  tw: number,
+  th: number,
+  uVec: Vec,
+  vVec: Vec,
+  at: Vec,
+) {
+  const o = proj(at)
+  const au = proj(uVec)
+  const av = proj(vVec)
+  ctx.setTransform(
+    au[0] * S * dpr,
+    au[1] * S * dpr,
+    av[0] * S * dpr,
+    av[1] * S * dpr,
+    (origin[0] + o[0] * S) * dpr,
+    (origin[1] + o[1] * S) * dpr,
+  )
+  ctx.drawImage(img, u, v, tw, th, 0, 0, tw, th)
+}
+
+/** 箱（頭・胴体・腕）の、見えている3面（正面・キャラクターの左側面・上面）を描く */
+function drawBox(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dpr: number,
+  origin: [number, number],
   uv: BoxUV,
-  size: [number, number, number],
-  pos: [number, number, number],
-  lift = 0,
-): React.ReactElement[] {
-  const [w, h, d] = size
-  const defs: { face: Face; fw: number; fh: number; rot: string; dist: number }[] = [
-    { face: 'front', fw: w, fh: h, rot: '', dist: d / 2 },
-    { face: 'back', fw: w, fh: h, rot: 'rotateY(180deg)', dist: d / 2 },
-    { face: 'right', fw: d, fh: h, rot: 'rotateY(-90deg)', dist: w / 2 },
-    { face: 'left', fw: d, fh: h, rot: 'rotateY(90deg)', dist: w / 2 },
-    { face: 'top', fw: w, fh: d, rot: 'rotateX(90deg)', dist: h / 2 },
-  ]
-  return defs.map(({ face, fw, fh, rot, dist }) => (
-    <span
-      key={`${key}-${face}`}
-      style={{
-        position: 'absolute',
-        left: '50%',
-        top: '50%',
-        width: fw * S,
-        height: fh * S,
-        marginLeft: (-fw * S) / 2,
-        marginTop: (-fh * S) / 2,
-        backgroundImage: url,
-        backgroundSize: `${64 * S}px ${64 * S}px`,
-        backgroundPosition: `${-uv[face][0] * S}px ${-uv[face][1] * S}px`,
-        backgroundRepeat: 'no-repeat',
-        imageRendering: 'pixelated',
-        backfaceVisibility: 'hidden',
-        transform: `translate3d(${pos[0] * S}px, ${pos[1] * S}px, ${pos[2] * S}px) ${rot} translateZ(${(dist + lift) * S}px)`,
-      }}
-    />
-  ))
+  [w, h, d]: Vec,
+  [cx, cy, cz]: Vec,
+  grow = 0,
+) {
+  const W = w + grow * 2
+  const H = h + grow * 2
+  const D = d + grow * 2
+  // 左側面（+x 側）。テクスチャの横方向は、正面から背面へ
+  drawFace(ctx, img, dpr, origin, uv.left, d, h, [0, 0, -D / d], [0, H / h, 0], [cx + W / 2, cy - H / 2, cz + D / 2])
+  // 上面。テクスチャの縦方向は、背面から正面へ
+  drawFace(ctx, img, dpr, origin, uv.top, w, d, [W / w, 0, 0], [0, 0, D / d], [cx - W / 2, cy - H / 2, cz - D / 2])
+  // 正面
+  drawFace(ctx, img, dpr, origin, uv.front, w, h, [W / w, 0, 0], [0, H / h, 0], [cx - W / 2, cy - H / 2, cz + D / 2])
+}
+
+function drawBust(canvas: HTMLCanvasElement, img: HTMLImageElement) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3)
+  canvas.width = LOGICAL * dpr
+  canvas.height = LOGICAL * dpr
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.imageSmoothingEnabled = false
+  // 頭の上端が上の方、胴体の下が枠の下で切れる位置に合わせる
+  const origin: [number, number] = [LOGICAL / 2, 14 - proj([0, -14, 0])[1] * S]
+  const legacy = img.height < 64 // 古い 64×32 のスキンには、左腕・上着のデータがない
+  const lArm = legacy ? R_ARM : L_ARM
+
+  // 奥にあるものから順に描く
+  drawBox(ctx, img, dpr, origin, R_ARM, [4, 12, 4], [-6, 0, 0])
+  if (!legacy) drawBox(ctx, img, dpr, origin, R_SLEEVE, [4, 12, 4], [-6, 0, 0], 0.25)
+  drawBox(ctx, img, dpr, origin, BODY, [8, 12, 4], [0, 0, 0])
+  if (!legacy) drawBox(ctx, img, dpr, origin, JACKET, [8, 12, 4], [0, 0, 0], 0.25)
+  drawBox(ctx, img, dpr, origin, lArm, [4, 12, 4], [6, 0, 0])
+  if (!legacy) drawBox(ctx, img, dpr, origin, L_SLEEVE, [4, 12, 4], [6, 0, 0], 0.25)
+  drawBox(ctx, img, dpr, origin, HEAD, [8, 8, 8], [0, -10, 0])
+  drawBox(ctx, img, dpr, origin, HAT, [8, 8, 8], [0, -10, 0], 0.5)
 }
 
 /**
- * プロフィール用の3Dアイコン。スキンの頭・胴体・腕を、CSSの3Dで少し斜めから見た形に組み立てる。
+ * プロフィール用のアイコン。スキンの頭・胴体・腕を、少し斜め上から見た形にして canvas に描く。
+ * （CSSの3Dではなく canvas で描くので、ブラウザによって崩れない）
  * スキンを取得できないプレイヤーは、ピクセルアートの頭にする。
  */
 export function SkinBust({ name }: { name: string }) {
   const textureId = useSkinTexture(name)
+  const ref = useRef<HTMLCanvasElement>(null)
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    if (!textureId) return
+    let alive = true
+    setReady(false)
+    const img = new Image()
+    img.onload = () => {
+      if (!alive || !ref.current) return
+      drawBust(ref.current, img)
+      setReady(true)
+    }
+    img.src = TEXTURE_BASE + textureId
+    return () => {
+      alive = false
+    }
+  }, [textureId])
+
   if (!textureId) return <PixelAvatar name={name} size={76} className="hg-avatar" />
-  const url = `url(${TEXTURE_BASE}${textureId})`
   return (
-    <span className="hg-bust" aria-hidden="true">
-      <span className="hg-bust-scene" style={{ transform: `translateY(${2.2 * S}px) rotateX(-12deg) rotateY(-26deg)` }}>
-        {boxFaces('body', url, BODY, [8, 12, 4], [0, 0, 0])}
-        {boxFaces('jacket', url, JACKET, [8, 12, 4], [0, 0, 0], 0.35)}
-        {boxFaces('rarm', url, R_ARM, [4, 12, 4], [-6, 0, 0])}
-        {boxFaces('rsleeve', url, R_SLEEVE, [4, 12, 4], [-6, 0, 0], 0.35)}
-        {boxFaces('larm', url, L_ARM, [4, 12, 4], [6, 0, 0])}
-        {boxFaces('lsleeve', url, L_SLEEVE, [4, 12, 4], [6, 0, 0], 0.35)}
-        {boxFaces('head', url, HEAD, [8, 8, 8], [0, -10, 0])}
-        {boxFaces('hat', url, HAT, [8, 8, 8], [0, -10, 0], 0.5)}
-      </span>
-    </span>
+    <>
+      {!ready && <PixelAvatar name={name} size={76} className="hg-avatar" />}
+      <canvas ref={ref} className="hg-bust" style={{ display: ready ? 'block' : 'none' }} aria-hidden="true" />
+    </>
   )
 }

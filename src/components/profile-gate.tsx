@@ -31,6 +31,15 @@ export function ProfileGate() {
   return <ProfileDialog onDone={refresh} />
 }
 
+/** Discordのログインを解除する（なりすまし被害などで、登録を進められない人のための出口） */
+async function disconnect() {
+  try {
+    await api('/api/auth/logout', { method: 'POST' })
+  } finally {
+    window.location.reload()
+  }
+}
+
 function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
   const [mcid, setMcid] = useState('')
   const [region, setRegion] = useState<Region | ''>('')
@@ -69,9 +78,9 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
   }
 
   return (
-    <Dialog open onOpenChange={() => {}}>
+    // 右上の×で、Discordのログインを解除してランキングに戻れる（外側のタップやEscでは閉じない）
+    <Dialog open onOpenChange={(o) => !o && void disconnect()}>
       <DialogContent
-        showCloseButton={false}
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
         className="max-h-[92vh] overflow-y-auto"
@@ -83,6 +92,9 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
               ティア申請・昇格試験には、あなたのMCID（統合版のゲーマータグ）と地域が必要です。すでにティアが登録されている方も、ここで入力してください。
             </DialogDescription>
           </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            ※右上の×を押すと、Discordのログインを解除して、ランキングの画面に戻れます。
+          </p>
 
           <div className="grid gap-2">
             <Label htmlFor="gate-mcid">MCID（統合版のゲーマータグ）</Label>
