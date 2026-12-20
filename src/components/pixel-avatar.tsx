@@ -122,3 +122,84 @@ export function PixelAvatar({
     />
   )
 }
+
+/* ───────── プロフィール用: 頭と上半身を3Dで表示 ───────── */
+
+type UV = [number, number]
+type Face = 'front' | 'back' | 'right' | 'left' | 'top'
+type BoxUV = Record<Face, UV>
+
+// 標準スキン(64×64)のUV。right = キャラクターの右側
+const HEAD: BoxUV = { front: [8, 8], back: [24, 8], right: [0, 8], left: [16, 8], top: [8, 0] }
+const HAT: BoxUV = { front: [40, 8], back: [56, 8], right: [32, 8], left: [48, 8], top: [40, 0] }
+const BODY: BoxUV = { front: [20, 20], back: [32, 20], right: [16, 20], left: [28, 20], top: [20, 16] }
+const JACKET: BoxUV = { front: [20, 36], back: [32, 36], right: [16, 36], left: [28, 36], top: [20, 32] }
+const R_ARM: BoxUV = { front: [44, 20], back: [52, 20], right: [40, 20], left: [48, 20], top: [44, 16] }
+const R_SLEEVE: BoxUV = { front: [44, 36], back: [52, 36], right: [40, 36], left: [48, 36], top: [44, 32] }
+const L_ARM: BoxUV = { front: [36, 52], back: [44, 52], right: [32, 52], left: [40, 52], top: [36, 48] }
+const L_SLEEVE: BoxUV = { front: [52, 52], back: [60, 52], right: [48, 52], left: [56, 52], top: [52, 48] }
+
+const S = 4.6 // スキン1ピクセルあたりの画面上の大きさ(px)
+
+function boxFaces(
+  key: string,
+  url: string,
+  uv: BoxUV,
+  size: [number, number, number],
+  pos: [number, number, number],
+  lift = 0,
+): React.ReactElement[] {
+  const [w, h, d] = size
+  const defs: { face: Face; fw: number; fh: number; rot: string; dist: number }[] = [
+    { face: 'front', fw: w, fh: h, rot: '', dist: d / 2 },
+    { face: 'back', fw: w, fh: h, rot: 'rotateY(180deg)', dist: d / 2 },
+    { face: 'right', fw: d, fh: h, rot: 'rotateY(-90deg)', dist: w / 2 },
+    { face: 'left', fw: d, fh: h, rot: 'rotateY(90deg)', dist: w / 2 },
+    { face: 'top', fw: w, fh: d, rot: 'rotateX(90deg)', dist: h / 2 },
+  ]
+  return defs.map(({ face, fw, fh, rot, dist }) => (
+    <span
+      key={`${key}-${face}`}
+      style={{
+        position: 'absolute',
+        left: '50%',
+        top: '50%',
+        width: fw * S,
+        height: fh * S,
+        marginLeft: (-fw * S) / 2,
+        marginTop: (-fh * S) / 2,
+        backgroundImage: url,
+        backgroundSize: `${64 * S}px ${64 * S}px`,
+        backgroundPosition: `${-uv[face][0] * S}px ${-uv[face][1] * S}px`,
+        backgroundRepeat: 'no-repeat',
+        imageRendering: 'pixelated',
+        backfaceVisibility: 'hidden',
+        transform: `translate3d(${pos[0] * S}px, ${pos[1] * S}px, ${pos[2] * S}px) ${rot} translateZ(${(dist + lift) * S}px)`,
+      }}
+    />
+  ))
+}
+
+/**
+ * プロフィール用の3Dアイコン。スキンの頭・胴体・腕を、CSSの3Dで少し斜めから見た形に組み立てる。
+ * スキンを取得できないプレイヤーは、ピクセルアートの頭にする。
+ */
+export function SkinBust({ name }: { name: string }) {
+  const textureId = useSkinTexture(name)
+  if (!textureId) return <PixelAvatar name={name} size={76} className="hg-avatar" />
+  const url = `url(${TEXTURE_BASE}${textureId})`
+  return (
+    <span className="hg-bust" aria-hidden="true">
+      <span className="hg-bust-scene" style={{ transform: `translateY(${2.2 * S}px) rotateX(-12deg) rotateY(-26deg)` }}>
+        {boxFaces('body', url, BODY, [8, 12, 4], [0, 0, 0])}
+        {boxFaces('jacket', url, JACKET, [8, 12, 4], [0, 0, 0], 0.35)}
+        {boxFaces('rarm', url, R_ARM, [4, 12, 4], [-6, 0, 0])}
+        {boxFaces('rsleeve', url, R_SLEEVE, [4, 12, 4], [-6, 0, 0], 0.35)}
+        {boxFaces('larm', url, L_ARM, [4, 12, 4], [6, 0, 0])}
+        {boxFaces('lsleeve', url, L_SLEEVE, [4, 12, 4], [6, 0, 0], 0.35)}
+        {boxFaces('head', url, HEAD, [8, 8, 8], [0, -10, 0])}
+        {boxFaces('hat', url, HAT, [8, 8, 8], [0, -10, 0], 0.5)}
+      </span>
+    </span>
+  )
+}

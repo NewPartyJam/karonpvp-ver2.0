@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router'
 import {
   ChevronsDown,
   ChevronsUp,
-  Code,
   Copy,
   Gamepad2,
   Headset,
@@ -23,7 +22,7 @@ import { TierHistory } from '@/components/tier-history'
 import { REGION_NAMES } from '@/lib/types'
 import { useLivePlayers } from '@/lib/live-players'
 import { CategoryIcon } from '@/components/icons'
-import { PixelAvatar } from '@/components/pixel-avatar'
+import { PixelAvatar, SkinBust } from '@/components/pixel-avatar'
 import {
   MODES,
   SITE,
@@ -31,7 +30,9 @@ import {
   getMode,
   getRankings,
   isHigh,
+  rankLevel,
   rankTitle,
+  tierEntries,
   tierLevel,
   type Category,
   type ModeId,
@@ -127,15 +128,6 @@ function Masthead({
         </a>
         <a href="#server-ip">
           <Server /> サーバーIP
-        </a>
-        <a
-          href="#api"
-          onClick={(e) => {
-            e.preventDefault()
-            toast('公開APIは近日公開予定です')
-          }}
-        >
-          <Code /> API
         </a>
       </nav>
       <label className="hg-search">
@@ -332,9 +324,7 @@ function OverallList({
             </span>
           </span>
           <span className="hg-chips">
-            {MODES.map((mode) => {
-              const r = player.tiers[mode.id]
-              if (!r) return null
+            {tierEntries(player).map(({ mode, result: r }) => {
               return (
                 <span
                   key={mode.id}
@@ -531,18 +521,18 @@ function TierGrid({
 function Profile({ player }: { player: Player }) {
   const rank = getRankings().indexOf(player) + 1
   const ffa = ffaTier(player.ffa.level)
-  const owned = MODES.filter((m) => player.tiers[m.id])
+  const owned = tierEntries(player)
   const first = player.firstTierAt
     ? new Date(player.firstTierAt).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' })
     : null
   return (
     <>
       <div className="hg-profile-hero">
-        <div className="hg-profile-avatar">
-          <PixelAvatar name={player.name} size={76} className="hg-avatar" />
+        <div className="hg-profile-avatar" data-rank={rank >= 1 && rank <= 3 ? rank : 'other'}>
+          <SkinBust name={player.name} />
         </div>
         <h2 id="profile-name">{player.name}</h2>
-        <p className="hg-profile-title">
+        <p className="hg-profile-title" data-level={rankLevel(player.points)}>
           <RankEmblem points={player.points} size={26} />
           <span>{rankTitle(player.points)}</span>
         </p>
@@ -569,7 +559,7 @@ function Profile({ player }: { player: Player }) {
       </div>
 
       <h3 className="hg-profile-h">順位</h3>
-      <div className="hg-profile-position">
+      <div className="hg-profile-position" data-rank={rank >= 1 && rank <= 3 ? rank : 'other'}>
         <span className="hg-profile-rank">{rank}.</span>
         <span className="hg-profile-pos-label">
           <Trophy /> 総合
@@ -584,8 +574,7 @@ function Profile({ player }: { player: Player }) {
         <p className="hg-muted-note">ティアはまだ登録されていません。</p>
       ) : (
         <div className="hg-profile-chips">
-          {owned.map((mode) => {
-            const r = player.tiers[mode.id]!
+          {owned.map(({ mode, result: r }) => {
             return (
               <span key={mode.id} className={`hg-chip t${tierLevel(r.tier)}`} title={`${mode.name}: ${r.tier}`}>
                 <span className="hg-chip-icon">
@@ -676,7 +665,6 @@ function SiteFooter() {
         <a href={SITE.discordUrl} target="_blank" rel="noreferrer">
           Discord
         </a>
-        <a href="#rankings">ランキングAPI（準備中）</a>
       </nav>
       <p className="hg-unofficial">
         非公式のかろEarthコミュニティサイトです。KaronNetWork および かろEarth運営チーム による承認・提携はありません。

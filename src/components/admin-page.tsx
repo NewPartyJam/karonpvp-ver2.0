@@ -41,11 +41,15 @@ export function AdminPage() {
           <TabsList>
             <TabsTrigger value="apps">申請・昇格試験</TabsTrigger>
             <TabsTrigger value="players">選手データ</TabsTrigger>
+            <TabsTrigger value="users">ユーザー</TabsTrigger>
             <TabsTrigger value="support">サポート</TabsTrigger>
             <TabsTrigger value="notify">通知を送る</TabsTrigger>
           </TabsList>
           <TabsContent value="apps">
             <Applications onChanged={refresh} />
+          </TabsContent>
+          <TabsContent value="users">
+            <UsersTab />
           </TabsContent>
           <TabsContent value="players">
             <PlayersTab />
@@ -941,5 +945,125 @@ function PlayerEditor({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+type UserRow = {
+  id: string
+  name: string
+  username?: string
+  mcid?: string
+  region?: string
+  banned: boolean
+  isAdmin: boolean
+  createdAt: string
+  playerTiers: TierMap
+}
+
+/** 登録ユーザーの一覧。MCIDの連携解除・BANができる */
+function UsersTab() {
+  const [users, setUsers] = useState<UserRow[] | null>(null)
+  const [error, setError] = useState(false)
+  const [query, setQuery] = useState('')
+
+  const load = useCallback(async () => {
+    try {
+      setUsers((await api<{ users: UserRow[] }>('/api/admin/users')).users)
+      setError(false)
+    } catch {
+      setError(true)
+    }
+  }, [])
+  useEffect(() => void load(), [load])
+
+  const act = async (path: string, body: unknown, okMsg: string) => {
+    try {
+      await api(path, { body })
+      toast.success(okMsg)
+      await load()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '失敗しました')
+    }
+  }
+
+  if (error) return <p role="alert" className="mt-4 text-destructive">読み込めませんでした</p>
+  if (!users) return <p role="status" className="mt-4">読み込み中…</p>
+
+  const q = query.trim().toLowerCase()
+  const shown = users.filter(
+    (u) =>
+      !q ||
+      u.name.toLowerCase().includes(q) ||
+      (u.username ?? '').toLowerCase().includes(q) ||
+      (u.mcid ?? '').toLowerCase().includes(q) ||
+      u.id.includes(q),
+  )
+
+  return (
+    <div className="mt-4 grid gap-3">
+      <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="名前・@ID・MCID・Discord IDで検索" aria-label="ユーザーを検索" />
+      <p className="text-xs text-muted-foreground">
+        {users.length}人が登録しています。MCIDの連携を解除してもティアのデータは消えません（本人が正しいMCIDを登録し直せます）。
+      </p>
+      <ul className="grid gap-2">
+        {shown.map((u) => {
+          const hasTiers = Object.keys(u.playerTiers).length > 0
+          return (
+            <li key={u.id} className="grid gap-2 rounded-xl border bg-card p-3 text-sm sm:grid-cols-[1fr_auto]">
+              <div className="grid gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong>{u.username ? `@${u.username}` : u.name}</strong>
+                  {u.username && <span className="text-muted-foreground">（表示名: {u.name}）</span>}
+                  {u.isAdmin && <Badge variant="outline">運営</Badge>}
+                  {u.banned && <Badge variant="destructive">BAN中</Badge>}
+                </div>
+                <p className="text-muted-foreground">
+                  Discord ID: {u.id} ・ 登録: {fmtDate(u.createdAt)}
+                </p>
+                <p>
+                  MCID: {u.mcid ? <strong>{u.mcid}</strong> : <span className="text-muted-foreground">未登録</span>}
+                  {u.region && ` / ${u.region}`}
+                </p>
+                {hasTiers && (
+                  <p className="text-amber-400">
+                    ⚠ 登録済みの選手のMCIDです（{tiersText(u.playerTiers)}）。本人か確認してください
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-start gap-2 sm:flex-col">
+                {u.mcid && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (window.confirm(`${u.mcid} の連携を解除します。よろしいですか？`)) {
+                        void act(`/api/admin/users/${encodeURIComponent(u.id)}/unlink`, {}, '連携を解除しました')
+                      }
+                    }}
+                  >
+                    MCID連携を解除
+                  </Button>
+                )}
+                {!u.isAdmin && (
+                  <Button
+                    size="sm"
+                    variant={u.banned ? 'outline' : 'destructive'}
+                    onClick={() => {
+                      const msg = u.banned ? 'BANを解除します。よろしいですか？' : `${u.name} をBANします。よろしいですか？`
+                      if (window.confirm(msg)) {
+                        void act(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, { banned: !u.banned }, u.banned ? 'BANを解除しました' : 'BANしました')
+                      }
+                    }}
+                  >
+                    {u.banned ? 'BAN解除' : 'BAN'}
+                  </Button>
+                )}
+              </div>
+            </li>
+          )
+        })}
+        {shown.length === 0 && <li className="text-sm text-muted-foreground">該当するユーザーはいません。</li>}
+      </ul>
+    </div>
   )
 }
