@@ -384,6 +384,8 @@ type UserRec = {
   /** 初回のティア申請で登録するMCID・地域（以後の申請・昇格試験はこれを使う） */
   mcid?: string
   region?: Region
+  /** BANされたアカウントは、ログイン以外の機能を使えない */
+  banned?: boolean
 }
 
 /** 古い形式の申請データにも既定値を補う */
@@ -599,9 +601,10 @@ async function route(request: Request): Promise<Response> {
 
   if (is('GET', 'me')) {
     if (!session) {
-      return json({ user: null, isAdmin: false, unread: 0, adminPending: 0 } satisfies Me)
+      return json({ user: null, isAdmin: false, unread: 0, adminPending: 0, needsProfile: false, banned: false } satisfies Me)
     }
     const notices = await list<Notice>('notices', `${session.id}/`)
+    const meRec = await get<UserRec>('users', session.id)
     const admin = isAdmin(session.id)
     let adminPending = 0
     if (admin) {
@@ -618,11 +621,16 @@ async function route(request: Request): Promise<Response> {
       isAdmin: admin,
       unread: notices.filter((n) => !n.read).length,
       adminPending,
+      needsProfile: !meRec?.mcid,
+      banned: !!meRec?.banned,
     } satisfies Me)
   }
 
   if (!session) throw new HttpError(401, 'ログインが必要です')
   const user = session
+  if (!is('POST', 'auth/logout') && (await get<UserRec>('users', user.id))?.banned) {
+    throw new HttpError(403, 'このアカウントは利用できません', 'banned')
+  }
   // ----- プレイ動画・画像・ファイルの添付（任意）-----
   // ファイルそのものを本文で送る。Content-Type は許可形式のみ。独自ヘッダーで CSRF も防ぐ
   if (is('POST', 'applications/mine/evidence')) {
@@ -656,6 +664,40 @@ async function route(request: Request): Promise<Response> {
 
   if (is('POST', 'auth/logout')) {
     return json({ ok: true }, 200, { 'Set-Cookie': cookie(SESSION_COOKIE, '', { secure, maxAge: 0 }) })
+  }
+
+  // ----- 最初のMCID・地域の登録（ログイン直後に必須）-----
+  if (is('POST', 'profile')) {
+    const body = await readBody(
+      request,
+      z.object({ mcid: mcidSchema, region: z.enum(REGIONS, { error: '地域を選択してください' }) }),
+    )
+    const mcid = body.mcid as string
+    const rec = (await get<UserRec>('users', user.id)) ?? {
+      id: user.id,
+      name: user.name,
+      avatar: user.avatar,
+      createdAt: now(),
+    }
+    if (rec.mcid) throw new HttpError(409, 'すでにMCIDが登録されています')
+    const taken = await get<{ userId?: string; appId?: string }>('mcids', norm(mcid))
+    const owner = taken?.userId ?? (taken?.appId ? (await get<Application>('apps', taken.appId))?.userId : undefined)
+    if (taken && owner !== user.id) {
+      throw new HttpError(409, 'このMCIDはすでに他の人に使われています', 'mcid_taken')
+    }
+    const check = await checkMcid(mcid)
+    if (check === 'not_found') throw new HttpError(422, 'このMCIDは見つかりませんでした。綴りをご確認ください')
+    await put('users', user.id, { ...rec, username: user.username ?? rec.username, mcid, region: body.region })
+    await put('mcids', norm(mcid), { userId: user.id })
+    // すでにティアが登録されている選手のMCIDなら、運営に知らせる（なりすましの確認用）
+    const existing = findPlayer(await mergedPlayers(), mcid)
+    if (existing && Object.values(existing.tiers).some(Boolean)) {
+      await adminEvent(
+        request,
+        `🔗 登録済み選手のMCIDが連携されました\nMCID: ${mcid} / 地域: ${body.region}\nティア: ${formatTiers(tiersOf(existing))}\nDiscord: ${user.username ? `@${user.username}` : user.name}（ID: ${user.id}）\n本人か心当たりがない場合は、運営パネルの「ユーザー」から連携を解除できます`,
+      )
+    }
+    return json({ ok: true })
   }
 
   // ----- MCID 照合 -----
@@ -718,7 +760,7 @@ async function route(request: Request): Promise<Response> {
       region = body.region
       const taken = await get<{ userId?: string; appId?: string }>('mcids', norm(mcid))
       const owner = taken?.userId ?? (taken?.appId ? (await get<Application>('apps', taken.appId))?.userId : undefined)
-      if (taken && owner !== user.id) throw new HttpError(409, 'このMCIDはすでに他のアカウントで使われています')
+      if (taken && owner !== user.id) throw new HttpError(409, 'このMCIDはすでに他の人に使われています', 'mcid_taken')
       check = await checkMcid(mcid)
       if (check === 'not_found') {
         throw new HttpError(422, 'このMCIDは見つかりませんでした。綴りをご確認ください')
@@ -1133,8 +1175,50 @@ async function route(request: Request): Promise<Response> {
     }
 
     if (is('GET', 'admin/users')) {
-      const users = await list<{ id: string; name: string }>('users')
-      return json({ users: users.map((u) => ({ id: u.id, name: u.name })) })
+      const [users, players] = await Promise.all([list<UserRec>('users'), mergedPlayers()])
+      users.sort((x, y) => y.createdAt.localeCompare(x.createdAt))
+      return json({
+        users: users.map((u) => ({
+          id: u.id,
+          name: u.name,
+          username: u.username,
+          mcid: u.mcid,
+          region: u.region ? normRegion(u.region) : undefined,
+          banned: !!u.banned,
+          createdAt: u.createdAt,
+          isAdmin: isAdmin(u.id),
+          // 登録済みの選手のMCIDなら、そのティア（なりすましの確認用）
+          playerTiers: u.mcid ? tiersOf(findPlayer(players, u.mcid)) : {},
+        })),
+      })
+    }
+
+    // MCIDの連携を解除する（ティアのデータは消えない。本人が正しいMCIDを登録し直せる）
+    p = is('POST', 'admin/users/:id/unlink')
+    if (p) {
+      const rec = await get<UserRec>('users', p.id)
+      if (!rec) throw new HttpError(404, 'ユーザーが見つかりません')
+      if (rec.mcid) {
+        const idx = await get<{ userId?: string }>('mcids', norm(rec.mcid))
+        if (idx?.userId === rec.id || !idx?.userId) await del('mcids', norm(rec.mcid))
+      }
+      await put('users', rec.id, { ...rec, mcid: undefined, region: undefined })
+      await notify(rec.id, {
+        title: 'MCIDの連携が解除されました',
+        body: '運営がMCIDの連携を解除しました。ログインし直して、正しいMCIDと地域をもう一度登録してください。心当たりがない場合は、サポートからお問い合わせください。',
+      })
+      return json({ ok: true })
+    }
+
+    // BAN / BAN解除
+    p = is('POST', 'admin/users/:id/ban')
+    if (p) {
+      const { banned } = await readBody(request, z.object({ banned: z.boolean() }))
+      if (isAdmin(p.id)) throw new HttpError(400, '運営のアカウントはBANできません')
+      const rec = await get<UserRec>('users', p.id)
+      if (!rec) throw new HttpError(404, 'ユーザーが見つかりません')
+      await put('users', rec.id, { ...rec, banned })
+      return json({ ok: true })
     }
 
     if (is('POST', 'admin/notify')) {
