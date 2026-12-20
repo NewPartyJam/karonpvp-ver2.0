@@ -165,4 +165,7 @@ export type Me = {
   unread: number
   /** 管理者のみ: 対応待ちの申請・異議申し立て・サポート件数 */
   adminPending: number
+  /** ログイン済みで、MCIDと地域がまだ登録されていない */
+  needsProfile: boolean
+  banned: boolean
 }

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { api } from '@/lib/api'
 import type { Me } from '@/lib/types'
 
-const EMPTY: Me = { user: null, isAdmin: false, unread: 0, adminPending: 0 }
+const EMPTY: Me = { user: null, isAdmin: false, unread: 0, adminPending: 0, needsProfile: false, banned: false }
 
 type Ctx = { me: Me; loading: boolean; refresh: () => Promise<void> }
 const MeContext = createContext<Ctx>({ me: EMPTY, loading: true, refresh: async () => {} })
