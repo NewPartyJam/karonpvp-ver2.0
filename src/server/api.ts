@@ -48,9 +48,12 @@ import {
   recordKeep,
   rankIndex,
   removePlayer,
+  resetFirstTierDates,
   savePlayer,
   tiersOf,
 } from './players'
+import { APPEAL_SCREENSHOT_MAX_LENGTH, type FraudAppeal, type FraudMcid } from '@/lib/types'
+import { NATION_FLAG_MAX_LENGTH, nationOf, type Nation } from '@/lib/nations'
 import { del, get, getBlob, list, newId, put, putBlob } from './store'
 
 class HttpError extends Error {
@@ -386,6 +389,19 @@ type UserRec = {
   region?: Region
   /** BANされたアカウントは、ログイン以外の機能を使えない */
   banned?: boolean
+  /** 不正登録と認定されたMCID */
+  fraud?: FraudMcid[]
+}
+
+const findFraud = (rec: UserRec | null, mcid: string) => rec?.fraud?.find((f) => norm(f.mcid) === norm(mcid))
+
+/** 不正登録と認定されたMCIDは、本人が入力しても登録させない */
+function assertNotFraud(rec: UserRec, mcid: string): void {
+  const f = findFraud(rec, mcid)
+  if (!f) return
+  if (f.appeal === 'pending') throw new HttpError(403, 'このMCIDは不正登録と認定されています。異議申し立てを審査中です', 'mcid_fraud_pending')
+  if (f.appeal === 'rejected') throw new HttpError(403, 'このMCIDは不正登録と認定されています。異議申し立ては棄却されました', 'mcid_fraud_rejected')
+  throw new HttpError(403, 'このMCIDは不正登録と認定されているため、登録できません', 'mcid_fraud')
 }
 
 /** 古い形式の申請データにも既定値を補う */
@@ -586,7 +602,13 @@ async function route(request: Request): Promise<Response> {
 
   // ===== サイトで編集された選手データ（誰でも取得可）=====
   if (is('GET', 'players')) {
+    await resetFirstTierDates()
     return json({ records: await loadRecords() }, 200, { 'Cache-Control': 'public, max-age=30' })
+  }
+
+  // ===== 国家一覧（誰でも取得可）=====
+  if (is('GET', 'nations')) {
+    return json({ nations: await list<Nation>('nations') }, 200, { 'Cache-Control': 'public, max-age=30' })
   }
 
   // ===== ティア更新履歴（誰でも取得可）=====
@@ -608,13 +630,15 @@ async function route(request: Request): Promise<Response> {
     const admin = isAdmin(session.id)
     let adminPending = 0
     if (admin) {
-      const [apps, threads] = await Promise.all([
+      const [apps, threads, appeals] = await Promise.all([
         listApps(),
         list<SupportThread>('support'),
+        list<FraudAppeal>('appeals'),
       ])
       adminPending =
         apps.filter((a) => a.status !== 'done').length +
-        threads.filter((t) => t.needsReply).length
+        threads.filter((t) => t.needsReply).length +
+        appeals.length
     }
     return json({
       user: session,
@@ -680,6 +704,7 @@ async function route(request: Request): Promise<Response> {
       createdAt: now(),
     }
     if (rec.mcid) throw new HttpError(409, 'すでにMCIDが登録されています')
+    assertNotFraud(rec, mcid)
     const taken = await get<{ userId?: string; appId?: string }>('mcids', norm(mcid))
     const owner = taken?.userId ?? (taken?.appId ? (await get<Application>('apps', taken.appId))?.userId : undefined)
     if (taken && owner !== user.id) {
@@ -698,6 +723,40 @@ async function route(request: Request): Promise<Response> {
       )
     }
     return json({ ok: true })
+  }
+
+  // ----- 不正登録への異議申し立て -----
+  if (is('POST', 'appeals')) {
+    const b = await readBody(
+      request,
+      z.object({
+        mcid: mcidSchema,
+        message: text(2000, '異議申し立ての内容'),
+        screenshot: z
+          .string()
+          .max(APPEAL_SCREENSHOT_MAX_LENGTH, 'スクリーンショットが大きすぎます')
+          .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'スクリーンショットは画像を選んでください')
+          .optional(),
+      }),
+    )
+    const rec = await get<UserRec>('users', user.id)
+    const entry = findFraud(rec, b.mcid as string)
+    if (!rec || !entry) throw new HttpError(404, 'このMCIDは不正登録と認定されていません')
+    if (entry.appeal) throw new HttpError(409, 'このMCIDの異議申し立ては、すでに受け付けています')
+    const id = newId()
+    const appeal: FraudAppeal = {
+      id,
+      userId: user.id,
+      userName: user.username ? `@${user.username}` : user.name,
+      mcid: entry.mcid,
+      message: b.message,
+      screenshot: b.screenshot,
+      createdAt: now(),
+    }
+    await put('appeals', id, appeal)
+    await put('users', rec.id, { ...rec, fraud: rec.fraud!.map((f) => (f === entry ? { ...f, appeal: 'pending' as const } : f)) })
+    await adminEvent(request, `⚖️ 不正登録への異議申し立て\nMCID: ${entry.mcid}\nDiscord: ${appeal.userName}（ID: ${user.id}）`)
+    return json({ ok: true }, 201)
   }
 
   // ----- MCID 照合 -----
@@ -758,6 +817,7 @@ async function route(request: Request): Promise<Response> {
       if (!body.mcid || !body.region) throw new HttpError(400, 'MCIDと地域を入力してください')
       mcid = body.mcid as string
       region = body.region
+      assertNotFraud(rec, mcid)
       const taken = await get<{ userId?: string; appId?: string }>('mcids', norm(mcid))
       const owner = taken?.userId ?? (taken?.appId ? (await get<Application>('apps', taken.appId))?.userId : undefined)
       if (taken && owner !== user.id) throw new HttpError(409, 'このMCIDはすでに他の人に使われています', 'mcid_taken')
@@ -1122,6 +1182,48 @@ async function route(request: Request): Promise<Response> {
       return json({ ok, status: await get<DmStatus>('history', '_dm-status') })
     }
 
+    // ----- 国家の追加・編集・削除 -----
+    if (is('GET', 'admin/nations')) {
+      return json({ nations: await list<Nation>('nations') })
+    }
+    if (is('POST', 'admin/nations/save')) {
+      const b = await readBody(
+        request,
+        z.object({
+          id: z.string().max(40).optional(),
+          name: text(30, '国名'),
+          flag: z
+            .string()
+            .max(NATION_FLAG_MAX_LENGTH, '国旗の画像が大きすぎます')
+            .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, '国旗の画像を選んでください'),
+          color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'アバターカラーが正しくありません'),
+          link: z.string().trim().max(500).regex(/^https?:\/\/\S+$/, 'リンクは http:// か https:// で始まる URL にしてください'),
+          members: z.array(z.string().max(40)).min(1, 'メンバーを選んでください').max(500),
+        }),
+      )
+      const nations = await list<Nation>('nations')
+      if (b.id && !nations.some((n) => n.id === b.id)) throw new HttpError(404, '国家が見つかりません')
+      const others = nations.filter((n) => n.id !== b.id)
+      if (others.some((n) => norm(n.name) === norm(b.name))) throw new HttpError(409, '同じ国名がすでにあります')
+      const players = await mergedPlayers()
+      const before = nations.find((n) => n.id === b.id)?.members ?? []
+      const members = [...new Set(b.members.map((m) => {
+        const found = findPlayer(players, m)?.name ?? before.find((x) => norm(x) === norm(m))
+        if (!found) throw new HttpError(400, `${m} は登録されていない選手です`)
+        const taken = nationOf(others, found)
+        if (taken) throw new HttpError(409, `${found} はすでに${taken.name}に所属しています`)
+        return found
+      }))]
+      const id = b.id ?? newId()
+      await put('nations', id, { id, name: b.name, flag: b.flag, color: b.color, link: b.link, members } satisfies Nation)
+      return json({ ok: true })
+    }
+    if (is('POST', 'admin/nations/remove')) {
+      const { id } = await readBody(request, z.object({ id: z.string().min(1).max(40) }))
+      await del('nations', id)
+      return json({ ok: true })
+    }
+
     // ----- 選手データの編集（サイトから直接）-----
     if (is('GET', 'admin/players')) {
       const records = await loadRecords()
@@ -1139,7 +1241,7 @@ async function route(request: Request): Promise<Response> {
           region: z.enum(REGIONS),
           overall: z.enum(TIER_CODES).nullable(), // null = 各モードの最高ティアから自動
           tiers: z.array(z.object({ mode: z.enum(MODE_IDS), tier: z.enum(TIER_CODES) })).max(MODE_IDS.length),
-          ffa: z.object({ kills: z.number().int().min(0).max(99999), level: z.number().int().min(1).max(10) }),
+          war: z.object({ invasions: z.number().int().min(0).max(99999), tier: z.enum(TIER_CODES) }),
           discord: z.string().trim().max(40).optional(),
           firstTierAt: z.string().trim().max(40).optional(),
         }),
@@ -1159,7 +1261,7 @@ async function route(request: Request): Promise<Response> {
           overall: b.overall ?? bestTier(tiers),
           overallAuto: b.overall === null,
           tiers,
-          ffa: b.ffa,
+          war: b.war,
           discord: b.discord || undefined,
           firstTierAt: firstTier && !Number.isNaN(firstTier.getTime()) ? firstTier.toISOString() : existing?.firstTierAt,
         },
@@ -1196,17 +1298,89 @@ async function route(request: Request): Promise<Response> {
     // MCIDの連携を解除する（ティアのデータは消えない。本人が正しいMCIDを登録し直せる）
     p = is('POST', 'admin/users/:id/unlink')
     if (p) {
+      const { reason, detail } = await readBody(
+        request,
+        z.object({
+          reason: z.enum(['fraud', 'other'], { error: '理由を選択してください' }),
+          detail: z.string().trim().max(1000).default(''),
+        }),
+      )
       const rec = await get<UserRec>('users', p.id)
       if (!rec) throw new HttpError(404, 'ユーザーが見つかりません')
-      if (rec.mcid) {
-        const idx = await get<{ userId?: string }>('mcids', norm(rec.mcid))
-        if (idx?.userId === rec.id || !idx?.userId) await del('mcids', norm(rec.mcid))
+      if (!rec.mcid) throw new HttpError(409, 'MCIDは連携されていません')
+      const idx = await get<{ userId?: string }>('mcids', norm(rec.mcid))
+      if (idx?.userId === rec.id || !idx?.userId) await del('mcids', norm(rec.mcid))
+
+      let fraud = rec.fraud
+      if (reason === 'fraud') {
+        const player = findPlayer(await mergedPlayers(), rec.mcid)
+        if (player?.discord) await put('players', norm(player.name), { ...player, discord: undefined })
+        fraud = [
+          ...(rec.fraud ?? []).filter((f) => norm(f.mcid) !== norm(rec.mcid!)),
+          { mcid: rec.mcid, region: rec.region, at: now(), removedDiscord: player?.discord },
+        ]
       }
-      await put('users', rec.id, { ...rec, mcid: undefined, region: undefined })
+      await put('users', rec.id, { ...rec, fraud, mcid: undefined, region: undefined })
       await notify(rec.id, {
         title: 'MCIDの連携が解除されました',
-        body: '運営がMCIDの連携を解除しました。ログインし直して、正しいMCIDと地域をもう一度登録してください。心当たりがない場合は、サポートからお問い合わせください。',
+        body: [
+          `運営がMCID「${rec.mcid}」の連携を解除しました。`,
+          `理由: ${reason === 'fraud' ? '不正登録' : 'その他'}`,
+          ...(detail ? [detail] : []),
+          reason === 'fraud'
+            ? 'このMCIDは登録できません。異議がある場合は、MCIDの登録画面でこのMCIDを入力すると異議申し立てができます。'
+            : '正しいMCIDと地域をもう一度登録してください。心当たりがない場合は、サポートからお問い合わせください。',
+        ].join('\n'),
       })
+      return json({ ok: true })
+    }
+
+    // ----- 不正登録への異議申し立ての対応 -----
+    if (is('GET', 'admin/appeals')) {
+      const appeals = await list<FraudAppeal>('appeals')
+      appeals.sort((a, b) => a.id.localeCompare(b.id))
+      return json({ appeals })
+    }
+    p = is('POST', 'admin/appeals/:id/decide')
+    if (p) {
+      const { accept } = await readBody(request, z.object({ accept: z.boolean() }))
+      const appeal = await get<FraudAppeal>('appeals', p.id)
+      if (!appeal) throw new HttpError(404, '異議申し立てが見つかりません')
+      const rec = await get<UserRec>('users', appeal.userId)
+      if (!rec) throw new HttpError(404, 'ユーザーが見つかりません')
+      const entry = findFraud(rec, appeal.mcid)
+      if (!entry) throw new HttpError(409, '対象の不正登録の記録がありません')
+
+      if (accept) {
+        const idx = await get<{ userId?: string }>('mcids', norm(entry.mcid))
+        if (idx?.userId && idx.userId !== rec.id) {
+          throw new HttpError(409, 'このMCIDは別のユーザーが登録しています。先にそのユーザーの連携を解除してください')
+        }
+        // 別のMCIDを登録し直していた場合は、その紐づけを外してから元に戻す
+        if (rec.mcid && norm(rec.mcid) !== norm(entry.mcid)) await del('mcids', norm(rec.mcid))
+        await put('mcids', norm(entry.mcid), { userId: rec.id })
+        await put('users', rec.id, {
+          ...rec,
+          mcid: entry.mcid,
+          region: entry.region ?? rec.region ?? 'AS',
+          fraud: rec.fraud!.filter((f) => f !== entry),
+        })
+        const player = findPlayer(await mergedPlayers(), entry.mcid)
+        if (player && !player.discord && entry.removedDiscord) {
+          await put('players', norm(player.name), { ...player, discord: entry.removedDiscord })
+        }
+        await notify(rec.id, {
+          title: '異議申し立てが承認されました',
+          body: `異議申し立てが承認され、MCIDの連携を「${entry.mcid}」に戻しました。`,
+        })
+      } else {
+        await put('users', rec.id, { ...rec, fraud: rec.fraud!.map((f) => (f === entry ? { ...f, appeal: 'rejected' as const } : f)) })
+        await notify(rec.id, {
+          title: '異議申し立てが棄却されました',
+          body: `MCID「${entry.mcid}」への異議申し立ては棄却されました。`,
+        })
+      }
+      await del('appeals', appeal.id)
       return json({ ok: true })
     }
 

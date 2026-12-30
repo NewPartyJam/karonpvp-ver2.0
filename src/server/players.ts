@@ -11,9 +11,23 @@ import {
   type TierCode,
 } from '@/data/rankings'
 import type { HistoryEvent, HistoryKind, TierChange, TierMap } from '@/lib/types'
-import { del, list, newId, put } from './store'
+import { del, get, list, newId, put } from './store'
 
 export const loadRecords = () => list<PlayerRecord>('players')
+
+const FIRST_TIER_RESET_KEY = 'first-tier-2026-12-21'
+
+/** 一回限り: この時点で登録済みの全プレイヤーのティア初登録日を 2026-12-21 にする */
+export async function resetFirstTierDates(): Promise<void> {
+  if (await get('meta', FIRST_TIER_RESET_KEY)) return
+  const records = await loadRecords()
+  for (const p of mergeInputs(records)) {
+    if (!Object.values(p.tiers).some(Boolean)) continue
+    const rec = records.find((r) => norm(r.name) === norm(p.name))
+    await put('players', norm(p.name), { ...(rec ?? p), firstTierAt: '2026-12-21T03:00:00.000Z' })
+  }
+  await put('meta', FIRST_TIER_RESET_KEY, { done: true })
+}
 
 export async function mergedPlayers(): Promise<PlayerInput[]> {
   return mergeInputs(await loadRecords())
@@ -82,7 +96,6 @@ export async function applyTierChanges(
     overall: 'LT5',
     overallAuto: true,
     tiers: {},
-    ffa: { kills: 0, level: 1 },
   }
   const hadTiers = Object.values(base.tiers).some(Boolean)
   const tiers = { ...base.tiers }
@@ -132,7 +145,6 @@ export async function removePlayer(name: string, isBase: boolean): Promise<void>
       region: 'AS',
       overall: 'LT5',
       tiers: {},
-      ffa: { kills: 0, level: 1 },
       hidden: true,
     } satisfies PlayerRecord)
   } else {

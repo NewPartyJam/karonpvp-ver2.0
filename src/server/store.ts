@@ -1,7 +1,7 @@
 // Netlify Blobs への薄いラッパー（サーバー専用）
 import { getStore } from '@netlify/blobs'
 
-export type StoreName = 'users' | 'apps' | 'mcids' | 'notices' | 'support' | 'events' | 'skins' | 'evidence' | 'players'
+export type StoreName = 'users' | 'apps' | 'mcids' | 'notices' | 'support' | 'events' | 'skins' | 'evidence' | 'players' | 'history' | 'meta' | 'nations' | 'appeals'
 
 const st = (name: StoreName) => getStore({ name, consistency: 'strong' })
 
