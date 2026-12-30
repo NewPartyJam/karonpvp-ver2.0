@@ -5,8 +5,7 @@
  * 現在は手書きの固定データです。後で `getRankings()` を
  * 実データ（Netlify Database など）に差し替えます。
  *
- * ffa.level は FFAティア（1〜10）。1=LT5, 9=LT1, 10=HT1。
- * ffa.kills は表示用で、ティアには影響しません。
+ * war（侵略数と war ティア）は運営パネルから手入力します。侵略数が 0 の選手は war 未登録です。
  * mace などティアが無いモードは、キーごと書かなければ「なし」になります。
  */
 
@@ -40,7 +39,7 @@ export const MODES: Mode[] = [
   { id: 'ticket', name: 'Ticket', jp: 'チケット' },
 ]
 
-export type Category = 'overall' | 'ffa' | ModeId
+export type Category = 'overall' | 'war' | ModeId
 
 export const TIER_CODES = [
   'HT1',
@@ -88,8 +87,8 @@ export type Player = {
   points: number
   matches: number
   tiers: Partial<Record<ModeId, ModeResult>>
-  /** kills: 総キル数（表示用） / level: FFAティア（1〜10、10が最高） */
-  ffa: { kills: number; level: number }
+  /** 総侵略数と war ティア（運営が手入力） */
+  war?: { invasions: number; tier: TierCode }
 }
 
 export function tierLevel(tier: TierCode): number {
@@ -122,15 +121,6 @@ export function rankLevel(points: number): number {
 
 export function rankTitle(points: number): string {
   return RANK_TITLES[rankLevel(points)].name
-}
-
-export const FFA_LEVEL_MIN = 1
-export const FFA_LEVEL_MAX = 10
-
-/** FFAティア数値(1〜10) → ティア。1=LT5 … 9=LT1, 10=HT1 */
-export function ffaTier(level: number): TierCode {
-  const n = Math.min(FFA_LEVEL_MAX, Math.max(FFA_LEVEL_MIN, Math.round(level)))
-  return TIER_CODES[TIER_CODES.length - n] ?? 'LT5'
 }
 
 /**
@@ -186,7 +176,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       crystal: t('HT3'),
       ticket: t('HT1'),
     },
-    ffa: { kills: 1116, level: 9 }, // LT1
   },
   {
     name: 'eagz2035',
@@ -199,7 +188,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       crystal: t('HT1'),
       ticket: t('LT1'),
     },
-    ffa: { kills: 954, level: 10 }, // HT1
   },
   {
     name: 'menmen110',
@@ -212,7 +200,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('HT2'),
       crystal: t('LT2'),
     },
-    ffa: { kills: 1006, level: 10 }, // HT1
   },
   {
     name: 'Hruka657',
@@ -224,7 +211,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('HT4'),
       ticket: t('HT4'),
     },
-    ffa: { kills: 458, level: 6 }, // HT3
   },
   {
     name: 'yvvulo',
@@ -236,7 +222,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('LT1'),
       pot: t('HT1'),
     },
-    ffa: { kills: 897, level: 8 }, // HT2
   },
   {
     name: 'Yonegon7',
@@ -249,7 +234,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('LT3'),
       crystal: t('HT2'),
     },
-    ffa: { kills: 587, level: 7 }, // LT2
   },
   {
     name: 'Tempest5656',
@@ -262,7 +246,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       crystal: t('HT3'),
 　　　　ticket: t('HT4'),
     },
-    ffa: { kills: 101, level: 7 }, // LT2
   },
   {
     name: 'levelJP5087',
@@ -273,7 +256,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('HT4'),
       pot: t('HT4'),
     },
-    ffa: { kills: 98, level: 4 }, // HT4
   },
   {
     name: 'Bid Side 7778',
@@ -285,7 +267,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('LT4'),
       ticket: t('HT5'),
     },
-    ffa: { kills: 77, level: 4 }, // HT4
   },
   {
     name: 'LEMONZZKIRBY',
@@ -298,7 +279,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       crystal: t('LT1'),
       ticket: t('LT4'),
     },
-    ffa: { kills: 191, level: 7 }, // LT2
   },
    {
     name: 'Touyu 893',
@@ -311,7 +291,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       crystal: t('LT3'),
       ticket: t('LT4'),
     },
-    ffa: { kills: 209, level: 5 }, // LT3
   },
    {
     name: 'LiruJP',
@@ -324,7 +303,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('HT2'),
       crystal: t('LT2'),
     },
-    ffa: { kills: 372, level: 6 }, // HT3
   },
    {
     name: 'koadesu14',
@@ -337,7 +315,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       crystal: t('LT4'),
       ticket: t('HT1'),
     },
-    ffa: { kills: 341, level: 5 }, // LT3
   },
    {
     name: 'DebileCorgi3013',
@@ -348,7 +325,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('HT2'),
       pot: t('HT2'),
     },
-    ffa: { kills: 22, level: 5 }, // LT3
   },
    {
     name: 'Yukichi0511',
@@ -361,7 +337,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('LT5'),
       ticket: t('LT5'),
     },
-    ffa: { kills: 6, level: 1 }, // LT5
   },
    {
     name: 'tenhori',
@@ -374,7 +349,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('HT2'),
       crystal: t('HT3'),
     },
-    ffa: { kills: 0, level: 1 }, // LT5
   },
    {
      name: 'sitoSAB',
@@ -385,7 +359,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('HT2'),
       pot: t('HT2'),
     },
-    ffa: { kills: 0, level: 5 }, // LT3
   },
    {
       name: 'omo pwp',
@@ -396,7 +369,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('HT3'),
       pot: t('HT3'),
     },
-    ffa: { kills: 0, level: 5 }, // LT3
   },
    {
       name: 'Eddiee Watson',
@@ -407,7 +379,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('HT3'),
       pot: t('LT3'),
     },
-    ffa: { kills: 0, level: 5 }, // LT3
   },
     {
     name: 'LemonHurdle9087',
@@ -420,7 +391,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('HT4'),
       ticket: t('HT5'),
     },
-    ffa: { kills: 0, level: 1 }, // LT5
   },
     {
     name: 'Lvnar1s',
@@ -431,7 +401,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       netherite: t('LT2'),
       pot: t('LT1'),
     },
-    ffa: { kills: 110, level: 1 }, // LT5
   },
     {
     name: 'Gobaan510',
@@ -444,7 +413,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('LT5'),
       ticket: t('LT2'),
     },
-    ffa: { kills: 0, level: 1 }, // LT5
   },
     {
     name: 'Nina36x',
@@ -456,7 +424,6 @@ export const PLAYER_INPUTS: PlayerInput[] = [
       pot: t('LT5'),
       ticket: t('HT1'),
     },
-    ffa: { kills: 0, level: 1 }, // LT5
   },
 ]
 
@@ -476,6 +443,18 @@ export function buildPlayers(inputs: readonly PlayerInput[]): Player[] {
       b.points - a.points ||
       a.name.localeCompare(b.name),
   )
+}
+
+/** war ランキング: 侵略数が 1 以上の全員を、war ティアの高い順 → 侵略数の多い順に並べる */
+export function warRankings(players: readonly Player[]) {
+  return players
+    .flatMap((player) => (player.war && player.war.invasions > 0 ? [{ player, ...player.war }] : []))
+    .sort(
+      (a, b) =>
+        TIER_CODES.indexOf(a.tier) - TIER_CODES.indexOf(b.tier) ||
+        b.invasions - a.invasions ||
+        a.player.name.localeCompare(b.player.name),
+    )
 }
 
 /** コードに書かれた選手 + サイトで編集された選手を合わせた一覧 */
@@ -517,7 +496,7 @@ export function getMode(id: string): Mode | undefined {
 
 export const CATEGORY_IDS: Category[] = [
   'overall',
-  'ffa',
+  'war',
   ...MODES.map((m) => m.id),
 ]
 
