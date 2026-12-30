@@ -169,3 +169,27 @@ export type Me = {
   needsProfile: boolean
   banned: boolean
 }
+
+/** 不正登録と認定されたMCID（このユーザーは再登録できない） */
+export type FraudMcid = {
+  mcid: string
+  region?: Region
+  at: string
+  /** 解除時に選手データから削除した Discord ID（異議が認められたら戻す） */
+  removedDiscord?: string
+  appeal?: 'pending' | 'rejected'
+}
+
+/** 不正登録への異議申し立て（対応待ちのものだけ保存する） */
+export type FraudAppeal = {
+  id: string
+  userId: string
+  userName: string
+  mcid: string
+  message: string
+  /** data URL */
+  screenshot?: string
+  createdAt: string
+}
+
+export const APPEAL_SCREENSHOT_MAX_LENGTH = 2_000_000
