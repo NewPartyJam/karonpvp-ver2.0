@@ -11,7 +11,7 @@ import '../rankings.css'
 
 const siteName = '総合PvPランキング · 鋼PvP'
 const siteDescription =
-  '鋼PvP（Hagane PvP）のDuel・FFAランキング。9つのモードのティアをチェック。'
+  '鋼PvP（Hagane PvP）のDuel・Warランキング。9つのモードのティアをチェック。'
 
 export const Route = createRootRoute({
   head: () => ({

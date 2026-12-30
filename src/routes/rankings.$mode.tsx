@@ -10,7 +10,7 @@ export const Route = createFileRoute('/rankings/$mode')({
   },
   head: ({ params }) => {
     const label =
-      params.mode === 'ffa' ? 'FFA' : (getMode(params.mode)?.name ?? params.mode)
+      params.mode === 'war' ? 'War' : (getMode(params.mode)?.name ?? params.mode)
     return { meta: [{ title: `${label} ランキング · ${SITE.name}` }] }
   },
   component: ModeRankings,
