@@ -91,7 +91,7 @@ export function AuthNav() {
   )
 }
 
-function NoticeItem({ notice }: { notice: Notice }) {
+export function NoticeItem({ notice }: { notice: Notice }) {
   const [replying, setReplying] = useState(false)
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)

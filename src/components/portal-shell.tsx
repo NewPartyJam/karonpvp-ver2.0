@@ -17,7 +17,7 @@ export function PortalShell({ title, children }: { title: string; children: Reac
           <Link to="/">
             <House /> ホーム
           </Link>
-          <Link to="/rankings/$mode" params={{ mode: 'ffa' }}>
+          <Link to="/rankings/$mode" params={{ mode: 'war' }}>
             <Trophy /> ランキング
           </Link>
           <Link to="/apply">

@@ -2,7 +2,7 @@ import type { Category } from '@/data/rankings'
 
 export const CATEGORY_ICONS: Record<Category, string> = {
   overall: '/icons/overall.PNG',
-  ffa: '/icons/ffa.PNG',
+  war: '/icons/ffa.PNG',
   sword: '/icons/sword.PNG',
   mace: '/icons/mace.WEBP',
   netherite: '/icons/netherite.PNG',

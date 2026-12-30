@@ -21,12 +21,13 @@ import { RankEmblem, RegionBadge } from '@/components/rank-badges'
 import { TierHistory } from '@/components/tier-history'
 import { REGION_NAMES } from '@/lib/types'
 import { useLivePlayers } from '@/lib/live-players'
+import { NationDetail, NationList } from '@/components/nations'
+import { nationOf, useNations, type Nation } from '@/lib/nations'
 import { CategoryIcon } from '@/components/icons'
 import { PixelAvatar, SkinBust } from '@/components/pixel-avatar'
 import {
   MODES,
   SITE,
-  ffaTier,
   getMode,
   getRankings,
   isHigh,
@@ -34,6 +35,7 @@ import {
   rankTitle,
   tierEntries,
   tierLevel,
+  warRankings,
   type Category,
   type ModeId,
   type Player,
@@ -44,10 +46,12 @@ const PAGE_SIZE = 15
 export function RankingsPage({ category }: { category: Category }) {
   // サイトから編集された選手データを取得し、届いたら画面を作り直す
   const version = useLivePlayers()
-  return <RankingsPageInner key={version} category={category} />
+  const nations = useNations()
+  return <RankingsPageInner key={version} category={category} nations={nations} />
 }
 
-function RankingsPageInner({ category }: { category: Category }) {
+function RankingsPageInner({ category, nations }: { category: Category; nations: Nation[] | null }) {
+  const [nation, setNation] = useState<Nation | null>(null)
   const [query, setQuery] = useState('')
   const [profile, setProfile] = useState<Player | null>(null)
   const [infoOpen, setInfoOpen] = useState(false)
@@ -65,8 +69,10 @@ function RankingsPageInner({ category }: { category: Category }) {
           {category === 'overall' && (
             <OverallList query={query} onSelect={setProfile} />
           )}
-          {category === 'ffa' && <FfaList query={query} />}
-          {category !== 'overall' && category !== 'ffa' && (
+          {category === 'war' && (
+            <WarList query={query} onSelect={setProfile} nations={nations} onSelectNation={setNation} />
+          )}
+          {category !== 'overall' && category !== 'war' && (
             <TierGrid mode={category} query={query} onSelect={setProfile} />
           )}
         </section>
@@ -75,8 +81,20 @@ function RankingsPageInner({ category }: { category: Category }) {
       <Modal open={infoOpen} onClose={() => setInfoOpen(false)} labelledBy="info-title">
         <InfoContent />
       </Modal>
+      <Modal open={!!nation} onClose={() => setNation(null)} labelledBy="nation-name">
+        {nation && nations && (
+          <NationDetail
+            nation={nation}
+            nations={nations}
+            onSelectPlayer={(p) => {
+              setNation(null)
+              setProfile(p)
+            }}
+          />
+        )}
+      </Modal>
       <Modal open={!!profile} onClose={() => setProfile(null)} labelledBy="profile-name">
-        {profile && <Profile player={profile} />}
+        {profile && <Profile player={profile} nations={nations} />}
       </Modal>
     </div>
   )
@@ -152,7 +170,7 @@ function Masthead({
 
 const TAB_LIST: { id: Category; label: string }[] = [
   { id: 'overall', label: 'Overall' },
-  { id: 'ffa', label: 'FFA' },
+  { id: 'war', label: 'War' },
   ...MODES.map((m) => ({ id: m.id as Category, label: m.name })),
 ]
 
@@ -200,7 +218,7 @@ function ModeTabs({ current }: { current: Category }) {
 
 function categoryTitle(category: Category): string {
   if (category === 'overall') return '総合 Minecraft PvP ランキング'
-  if (category === 'ffa') return 'FFA ランキング'
+  if (category === 'war') return 'War ランキング'
   const mode = getMode(category)
   return `${mode?.name ?? category} ティアリスト`
 }
@@ -208,8 +226,7 @@ function categoryTitle(category: Category): string {
 function categoryCount(category: Category): string {
   const players = getRankings()
   if (category === 'overall') return `${players.length}人のランク入りプレイヤー`
-  if (category === 'ffa')
-    return `総侵略数・FFAティア上位${Math.min(10, players.length)}名`
+  if (category === 'war') return `${warRankings(players).length}人が侵略数を登録済み`
   const n = players.filter((p) => p.tiers[category]).length
   return `${n}人がティア認定済み`
 }
@@ -373,77 +390,75 @@ function Notice({ query }: { query: string }) {
   )
 }
 
-/* ───────────────────────── FFA ───────────────────────── */
+/* ───────────────────────── War ───────────────────────── */
 
-function FfaList({ query }: { query: string }) {
-  const [metric, setMetric] = useState<'kills' | 'level'>('kills')
-  const top = useMemo(
-    () =>
-      [...getRankings()]
-        .sort((a, b) =>
-          metric === 'kills'
-            ? b.ffa.kills - a.ffa.kills || b.ffa.level - a.ffa.level
-            : b.ffa.level - a.ffa.level || b.ffa.kills - a.ffa.kills,
-        )
-        .slice(0, 10)
-        .map((player, i) => ({ player, rank: i + 1 })),
-    [metric],
+function WarList({
+  query,
+  onSelect,
+  nations,
+  onSelectNation,
+}: {
+  query: string
+  onSelect: (p: Player) => void
+  nations: Nation[] | null
+  onSelectNation: (n: Nation) => void
+}) {
+  const [kind, setKind] = useState<'players' | 'nations'>('players')
+  const [showAll, setShowAll] = useState(false)
+  const ranked = useMemo(
+    () => warRankings(getRankings()).map((e, i) => ({ ...e, rank: i + 1 })),
+    [],
   )
-  const filtered = top.filter(({ player }) => matches(player, query))
+  const filtered = ranked.filter(({ player }) => matches(player, query))
+  // 検索中は15位より下の選手も表示する
+  const shown = showAll || query.trim() ? filtered : filtered.slice(0, PAGE_SIZE)
 
   return (
     <>
-      <div className="hg-ffa-metrics" role="group" aria-label="FFAランキング指標">
-        <button
-          type="button"
-          aria-pressed={metric === 'kills'}
-          onClick={() => setMetric('kills')}
-        >
-          総侵略数
+      <div className="hg-war-metrics" role="group" aria-label="warランキングの項目">
+        <button type="button" aria-pressed={kind === 'players'} onClick={() => setKind('players')}>
+          プレイヤー
         </button>
-        <button
-          type="button"
-          aria-pressed={metric === 'level'}
-          onClick={() => setMetric('level')}
-        >
-          FFAティア
+        <button type="button" aria-pressed={kind === 'nations'} onClick={() => setKind('nations')}>
+          国家
         </button>
       </div>
-      {filtered.length === 0 ? (
+      {kind === 'nations' ? (
+        <NationList nations={nations} query={query} onSelect={onSelectNation} />
+      ) : ranked.length === 0 ? (
+        <p className="hg-muted-note">侵略数が登録されたプレイヤーはまだいません。</p>
+      ) : filtered.length === 0 ? (
         <Notice query={query} />
       ) : (
-        <div className="hg-results-enter" key={metric}>
-          {filtered.map(({ player, rank }) => {
-            const tier = ffaTier(player.ffa.level)
-            return (
-              <div key={player.name} className="hg-rank-row hg-ffa-entry">
-                <Podium rank={rank} name={player.name} />
-                <span className="hg-player">
-                  <span className="hg-player-head">
-                    <span className="hg-player-name">{player.name}</span>
-                    <RegionBadge region={player.region} />
-                  </span>
+        <div className="hg-results-enter">
+          {shown.map(({ player, rank, tier, invasions }) => (
+            <button
+              key={player.name}
+              type="button"
+              className="hg-rank-row hg-war-entry"
+              onClick={() => onSelect(player)}
+            >
+              <Podium rank={rank} name={player.name} />
+              <span className="hg-player">
+                <span className="hg-player-head">
+                  <span className="hg-player-name">{player.name}</span>
+                  <RegionBadge region={player.region} />
                 </span>
-                <span className="hg-chips hg-ffa-values">
-                  {metric === 'kills' ? (
-                    <>
-                      <span className="hg-ffa-score">
-                        {player.ffa.kills.toLocaleString('ja-JP')}
-                      </span>
-                      <span className="hg-ffa-unit">回</span>
-                      <span className={`hg-ffa-tier t${tierLevel(tier)}`}>{tier}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="hg-ffa-score">{tier}</span>
-                      <span className="hg-ffa-unit">FFAティア {player.ffa.level}/10</span>
-                    </>
-                  )}
-                </span>
-              </div>
-            )
-          })}
+              </span>
+              <span className="hg-chips hg-war-values">
+                <span className={`hg-war-tier t${tierLevel(tier)}`}>{tier}</span>
+                <span className="hg-war-unit">侵略数</span>
+                <span className="hg-war-score">{invasions.toLocaleString('ja-JP')}</span>
+                <span className="hg-war-unit">回</span>
+              </span>
+            </button>
+          ))}
         </div>
+      )}
+      {kind === 'players' && shown.length < filtered.length && (
+        <button type="button" className="hg-more" onClick={() => setShowAll(true)}>
+          さらに表示
+        </button>
       )}
     </>
   )
@@ -518,10 +533,13 @@ function TierGrid({
 
 /* ───────────────────────── Profile ───────────────────────── */
 
-function Profile({ player }: { player: Player }) {
+function Profile({ player, nations }: { player: Player; nations: Nation[] | null }) {
   const rank = getRankings().indexOf(player) + 1
-  const ffa = ffaTier(player.ffa.level)
-  const owned = tierEntries(player)
+  // プロフィールはティアに関係なく Sword, Mace, Neth Pot, Pot, Crystal, Ticket の順
+  const owned = MODES.flatMap((mode) => {
+    const result = player.tiers[mode.id]
+    return result ? [{ mode, result }] : []
+  })
   const first = player.firstTierAt
     ? new Date(player.firstTierAt).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' })
     : null
@@ -540,22 +558,24 @@ function Profile({ player }: { player: Player }) {
           <RegionBadge region={player.region} />
           {REGION_NAMES[player.region]}
         </p>
-        {(player.discord || first) && (
-          <dl className="hg-profile-facts">
-            {player.discord && (
-              <div>
-                <dt>Discord</dt>
-                <dd>@{player.discord.replace(/^@/, '')}</dd>
-              </div>
-            )}
-            {first && (
-              <div>
-                <dt>ティア初登録日</dt>
-                <dd>{first}</dd>
-              </div>
-            )}
-          </dl>
-        )}
+        <dl className="hg-profile-facts">
+          <div>
+            <dt>所属国</dt>
+            <dd>{nations ? (nationOf(nations, player.name)?.name ?? '無所属') : '…'}</dd>
+          </div>
+          {player.discord && (
+            <div>
+              <dt>Discord</dt>
+              <dd>@{player.discord.replace(/^@/, '')}</dd>
+            </div>
+          )}
+          {first && (
+            <div>
+              <dt>ティア初登録日</dt>
+              <dd>{first}</dd>
+            </div>
+          )}
+        </dl>
       </div>
 
       <h3 className="hg-profile-h">順位</h3>
@@ -587,7 +607,9 @@ function Profile({ player }: { player: Player }) {
         </div>
       )}
       <p className="hg-muted-note">
-        FFA {player.ffa.kills.toLocaleString('ja-JP')} キル（{ffa}）
+        {player.war && player.war.invasions > 0
+          ? `侵略数 ${player.war.invasions.toLocaleString('ja-JP')}回（${player.war.tier}）`
+          : '侵略数 未登録'}
       </p>
 
       <h3 className="hg-profile-h">ティア更新履歴</h3>
@@ -644,13 +666,13 @@ function SiteFooter() {
         <Link to="/" className="hg-brand" aria-label="KaroTiers ホーム">
           <img className="hg-logo" src="/karotiers-logo.svg" alt="KaroTiers" width={140} height={24} />
         </Link>
-        <p>{SITE.romaji} · Duel & FFA ランキング</p>
+        <p>{SITE.romaji} · Duel & War ランキング</p>
       </div>
       <nav aria-label="ランキング">
         <strong>ランキング</strong>
         <Link to="/">総合</Link>
-        <Link to="/rankings/$mode" params={{ mode: 'ffa' }}>
-          FFA
+        <Link to="/rankings/$mode" params={{ mode: 'war' }}>
+          War
         </Link>
         <Link to="/rankings/$mode" params={{ mode: 'sword' }}>
           Sword

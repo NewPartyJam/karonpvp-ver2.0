@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { toast } from 'sonner'
 
+import { FraudAppealForm, GateNotices } from '@/components/gate-extras'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -31,15 +32,6 @@ export function ProfileGate() {
   return <ProfileDialog onDone={refresh} />
 }
 
-/** Discordのログインを解除する（なりすまし被害などで、登録を進められない人のための出口） */
-async function disconnect() {
-  try {
-    await api('/api/auth/logout', { method: 'POST' })
-  } finally {
-    window.location.reload()
-  }
-}
-
 function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
   const [mcid, setMcid] = useState('')
   const [region, setRegion] = useState<Region | ''>('')
@@ -47,6 +39,7 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
   const [error, setError] = useState('')
   const [taken, setTaken] = useState(false)
   const [pending, setPending] = useState(false)
+  const [fraudMcid, setFraudMcid] = useState('')
 
   const verify = async () => {
     if (!mcid.trim()) return
@@ -65,22 +58,26 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
     setPending(true)
     setError('')
     setTaken(false)
+    setFraudMcid('')
     try {
       await api('/api/profile', { body: { mcid, region } })
       toast.success('MCIDと地域を登録しました')
       await onDone()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'mcid_taken') setTaken(true)
-      else setError(err instanceof Error ? err.message : '登録に失敗しました')
+      else {
+        setError(err instanceof Error ? err.message : '登録に失敗しました')
+        if (err instanceof ApiError && err.code === 'mcid_fraud') setFraudMcid(mcid)
+      }
     } finally {
       setPending(false)
     }
   }
 
   return (
-    // 右上の×で、Discordのログインを解除してランキングに戻れる（外側のタップやEscでは閉じない）
-    <Dialog open onOpenChange={(o) => !o && void disconnect()}>
+    <Dialog open onOpenChange={() => {}}>
       <DialogContent
+        showCloseButton={false}
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
         className="max-h-[92vh] overflow-y-auto"
@@ -92,9 +89,6 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
               ティア申請・昇格試験には、あなたのMCID（統合版のゲーマータグ）と地域が必要です。すでにティアが登録されている方も、ここで入力してください。
             </DialogDescription>
           </DialogHeader>
-          <p className="text-xs text-muted-foreground">
-            ※右上の×を押すと、Discordのログインを解除して、ランキングの画面に戻れます。
-          </p>
 
           <div className="grid gap-2">
             <Label htmlFor="gate-mcid">MCID（統合版のゲーマータグ）</Label>
@@ -109,6 +103,7 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
                 setCheck('idle')
                 setError('')
                 setTaken(false)
+                setFraudMcid('')
               }}
               onBlur={() => void verify()}
             />
@@ -148,12 +143,15 @@ function ProfileDialog({ onDone }: { onDone: () => Promise<void> }) {
             </p>
           )}
 
+          {fraudMcid && <FraudAppealForm key={fraudMcid} mcid={fraudMcid} />}
+
           <DialogFooter>
             <Button type="submit" disabled={pending || check === 'not_found' || !mcid.trim() || !region}>
               {pending ? '登録中…' : '登録する'}
             </Button>
           </DialogFooter>
         </form>
+        <GateNotices />
       </DialogContent>
     </Dialog>
   )

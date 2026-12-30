@@ -32,10 +32,10 @@ const LEVEL_STYLE: Record<number, string> = {
 
 function TierPill({ tier }: { tier: TierCode | null }) {
   if (!tier) {
-    return <span className="rounded-full border border-dashed border-slate-600 px-3 py-0.5 text-xs text-slate-400">なし</span>
+    return <span className="rounded-full border border-dashed border-slate-600 px-2 py-0.5 text-xs text-slate-400">なし</span>
   }
   return (
-    <span className={`rounded-full border-2 bg-black/30 px-3 py-0.5 text-sm font-extrabold ${LEVEL_STYLE[tierLevel(tier)]}`}>
+    <span className={`rounded-full border-2 bg-black/30 px-2 py-0.5 text-sm font-extrabold ${LEVEL_STYLE[tierLevel(tier)]}`}>
       {tier}
     </span>
   )
@@ -133,20 +133,20 @@ export function TierHistory({ name }: { name: string }) {
                 <span className="rounded-md border border-slate-600 px-1.5 py-0.5 font-bold tracking-wide">管理者による変更</span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="flex min-w-24 items-center gap-2 font-semibold">
-                <span className="inline-flex size-5 items-center justify-center [&_img]:size-5 [&_svg]:size-5">
+            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+              <span className="mr-1 flex min-w-0 items-center gap-1.5 text-sm font-semibold">
+                <span className="inline-flex size-5 shrink-0 items-center justify-center [&_img]:size-5 [&_svg]:size-5">
                   <CategoryIcon category={e.mode} />
                 </span>
                 {MODES.find((m) => m.id === e.mode)?.name ?? e.mode}
               </span>
               {e.kind === 'new' ? (
-                <span className="rounded-full border-2 border-sky-400 px-3 py-0.5 text-xs font-extrabold tracking-wide text-sky-300">NEW</span>
+                <span className="rounded-full border-2 border-sky-400 px-2 py-0.5 text-xs font-extrabold tracking-wide text-sky-300">NEW</span>
               ) : (
                 <TierPill tier={e.from} />
               )}
               <span
-                className={`inline-flex size-7 items-center justify-center rounded-md border ${
+                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md border ${
                   e.kind === 'keep'
                     ? 'border-slate-600 text-slate-400'
                     : e.to && e.from && TIER_CODES.indexOf(e.to) > TIER_CODES.indexOf(e.from)
@@ -164,7 +164,7 @@ export function TierHistory({ name }: { name: string }) {
                 )}
               </span>
               {e.kind === 'keep' ? (
-                <span className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-300">変動なし（{e.to}）</span>
+                <span className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-300">{e.to}</span>
               ) : (
                 <TierPill tier={e.to} />
               )}

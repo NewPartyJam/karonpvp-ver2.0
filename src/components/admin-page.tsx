@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { AppealsTab, UnlinkButton } from '@/components/admin-fraud'
+import { NationsTab } from '@/components/admin-nations'
 import { changesText, modeName } from '@/components/apply-page'
 import { LoginRequired, PortalShell } from '@/components/portal-shell'
 import { Badge } from '@/components/ui/badge'
@@ -38,10 +40,12 @@ export function AdminPage() {
         <>
           <DmStatusCard />
           <Tabs defaultValue="apps">
-          <TabsList>
+          <TabsList className="h-auto flex-wrap">
             <TabsTrigger value="apps">申請・昇格試験</TabsTrigger>
             <TabsTrigger value="players">選手データ</TabsTrigger>
+            <TabsTrigger value="nations">国家</TabsTrigger>
             <TabsTrigger value="users">ユーザー</TabsTrigger>
+            <TabsTrigger value="appeals">異議申し立て</TabsTrigger>
             <TabsTrigger value="support">サポート</TabsTrigger>
             <TabsTrigger value="notify">通知を送る</TabsTrigger>
           </TabsList>
@@ -53,6 +57,12 @@ export function AdminPage() {
           </TabsContent>
           <TabsContent value="players">
             <PlayersTab />
+          </TabsContent>
+          <TabsContent value="nations">
+            <NationsTab />
+          </TabsContent>
+          <TabsContent value="appeals">
+            <AppealsTab onChanged={refresh} />
           </TabsContent>
           <TabsContent value="support">
             <Support onChanged={refresh} />
@@ -806,8 +816,8 @@ function PlayerEditor({
   )
   const [discord, setDiscord] = useState(existing?.discord ?? '')
   const [firstTier, setFirstTier] = useState(existing?.firstTierAt?.slice(0, 10) ?? '')
-  const [kills, setKills] = useState(String(existing?.ffa.kills ?? 0))
-  const [level, setLevel] = useState(String(existing?.ffa.level ?? 1))
+  const [invasions, setInvasions] = useState(String(existing?.war?.invasions ?? 0))
+  const [warTier, setWarTier] = useState<TierCode | ''>(existing?.war?.tier ?? '')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -822,7 +832,7 @@ function PlayerEditor({
           region,
           overall: overall || null,
           tiers: MODES.flatMap((m) => (tiers[m.id] ? [{ mode: m.id, tier: tiers[m.id] }] : [])),
-          ffa: { kills: Number(kills), level: Number(level) },
+          war: { invasions: Number(invasions), tier: warTier || 'LT5' },
           discord: discord.trim().replace(/^@/, '') || undefined,
           firstTierAt: firstTier || undefined,
         },
@@ -908,17 +918,15 @@ function PlayerEditor({
               <Input id="pl-first" type="date" value={firstTier} onChange={(e) => setFirstTier(e.target.value)} />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="grid gap-2">
-              <Label htmlFor="pl-kills">FFA 総キル数</Label>
-              <Input id="pl-kills" type="number" min={0} max={99999} value={kills} onChange={(e) => setKills(e.target.value)} />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="pl-level">FFAティア（1〜10）</Label>
-              <Input id="pl-level" type="number" min={1} max={10} value={level} onChange={(e) => setLevel(e.target.value)} />
-            </div>
+          <div className="grid gap-2">
+            <Label htmlFor="pl-invasions">総侵略数</Label>
+            <Input id="pl-invasions" type="number" min={0} max={99999} value={invasions} onChange={(e) => setInvasions(e.target.value)} />
           </div>
-          <p className="text-xs text-muted-foreground">FFAティア: 1 = LT5 … 9 = LT1、10 = HT1</p>
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="pl-war">warティア</Label>
+            <TierSelect id="pl-war" value={warTier} onChange={setWarTier} empty="未設定（LT5）" />
+          </div>
+          <p className="text-xs text-muted-foreground">侵略数が0の選手は war 未登録となり、warランキングに表示されません。</p>
 
           {error && (
             <p role="alert" className="text-sm text-destructive">
@@ -1031,19 +1039,7 @@ function UsersTab() {
                 )}
               </div>
               <div className="flex flex-wrap items-start gap-2 sm:flex-col">
-                {u.mcid && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      if (window.confirm(`${u.mcid} の連携を解除します。よろしいですか？`)) {
-                        void act(`/api/admin/users/${encodeURIComponent(u.id)}/unlink`, {}, '連携を解除しました')
-                      }
-                    }}
-                  >
-                    MCID連携を解除
-                  </Button>
-                )}
+                {u.mcid && <UnlinkButton userId={u.id} mcid={u.mcid} onDone={load} />}
                 {!u.isAdmin && (
                   <Button
                     size="sm"
